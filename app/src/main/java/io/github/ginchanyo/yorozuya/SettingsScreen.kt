@@ -111,7 +111,7 @@ fun BackupSettings(onImport: () -> Unit, onExport: () -> Unit) {
     )
 }
 
-private const val REPO_URL = "https://github.com/GinChanYo/yorozuya"
+public const val REPO_URL = "https://github.com/GinChanYo/yorozuya"
 
 // Content of the "About" section: app version and a link to the repository
 @Composable
