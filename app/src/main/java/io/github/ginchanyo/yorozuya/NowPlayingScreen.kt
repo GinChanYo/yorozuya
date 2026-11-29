@@ -1,5 +1,6 @@
 package io.github.ginchanyo.yorozuya
 
+import android.hardware.LutProperties
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -47,7 +52,14 @@ fun NowPlayingScreen(
         }
         return
     }
+
     val artwork = rememberArtwork(track.uri)
+
+    // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
+    val lyrics by produceState<LyricsResult>(initialValue = LyricsResult.Loading, track.id) {
+        value = fetchLyrics(track)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -93,8 +105,23 @@ fun NowPlayingScreen(
             style = MaterialTheme.typography.bodyMedium
         )
 
-        // weight(1f) on a spacer pushes everything below it to the bottom of the screen
-        Spacer(modifier = Modifier.weight(1f))
+        // weight(1f) takes the space left between info and controls;
+        // verticalScroll scrolls the lyrics inside that fixed height (on the Column itself it would crash: infinite height vs weight)
+        Box(modifier = Modifier
+            .weight(1f)
+            .padding(vertical = 16.dp)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+        ) {
+            when (val l = lyrics) {
+                LyricsResult.Loading -> Text("Loading lyrics...")
+                LyricsResult.NotFound -> Text("Lyrics not found")
+                LyricsResult.Instrumental -> Text("Instrumental")
+                is LyricsResult.Error -> Text("Error: ${l.message}")
+                is LyricsResult.Found -> Text(l.plain?.takeIf { it.isNotBlank() } ?: l.synced ?: "")
+            }
+        }
+
         Row(modifier = Modifier.fillMaxWidth()){
             IconButton(onClick = onToggleFavorite){
                 Icon(
