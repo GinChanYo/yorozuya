@@ -18,8 +18,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.ginchanyo.yorozuya.ui.theme.AppearanceSettings
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
@@ -99,10 +101,12 @@ private const val REPO_URL = "https://github.com/GinChanYo/yorozuya"
 @Composable
 fun AboutSettings() {
     val uriHandler = LocalUriHandler.current
+    val clipboardManager = LocalClipboardManager.current
     ListItem(
         headlineContent = { Text("Version") },
         supportingContent = { Text(BuildConfig.VERSION_NAME) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_info), contentDescription = null) }
+        leadingContent = { Icon(painterResource(R.drawable.ic_info), contentDescription = null) },
+        modifier = Modifier.clickable { clipboardManager.setText(AnnotatedString(BuildConfig.VERSION_NAME)) }
     )
     ListItem(
         headlineContent = { Text("Source code") },
