@@ -68,5 +68,6 @@ dependencies {
     implementation(libs.reorderable)
     implementation(libs.material.kolor)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
     ksp(libs.androidx.room3.compiler)
 }
