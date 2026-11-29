@@ -86,9 +86,18 @@ A dropdown at the top picks "All songs", Favorites or a playlist. The list that 
 
 Opened by the gear on the Queue tab (`showSettings` flag in `AppScaffold`), closed by the back arrow, system back or any tab. A sixth tab would crowd the navigation bar for something opened rarely. Sections (`SettingsSection(title) { content }`) in a scrolling `Column` — a few sections don't need `LazyColumn`.
 
-Planned sections: Appearance (done), Backup (export/import move here: they save favorites and playlists together, a whole-app operation, not part of the Lists tab), Library, About.
+Sections:
+
+* **Appearance:** theme, light/dark mode, AMOLED.
+* **Backup:** export/import moved here from the Lists tab: they save favorites and playlists together, a whole-app operation. The rows only report the tap; the file dialogs (launchers) stay in `AppScaffold`.
+* **Library:** statistics from data already loaded (see below), passed in as one `LibraryStats` object. Folders = folders that hold tracks directly; total duration is over the whole library, not the filtered part. "After folder filter" is shown only when the filter hides something.
+* **About:** version from `BuildConfig.VERSION_NAME` (tap copies it), link to the repository.
 
 **Statistics split in two.** Library statistics (tracks, folders, total duration, playlists, favorites) are computed from what is already loaded — a Settings section. Listening statistics (hours listened, most played) need a new table and events written by the service on every track change; they are separate work and the base for achievements (IDEAS.md).
+
+### Version name between releases
+
+`versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.2.0-dev"`; the tag `v0.1.0` was set at the end of 0.1). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
 
 ### GPLv3
 
@@ -150,7 +159,7 @@ Not in any list:
 * Vector icons instead of emoji in player controls
 * Shuffle that reorders the visible queue, original order restored on "off" and after a restart (see "Shuffle reorders the real queue")
 * Queue tab dropdown: All songs / Favorites / playlists, playing list shows the real queue, others dimmed, the playing list remembered after a restart (see "Queue tab: one list at a time")
-* Settings screen over the tabs, Appearance section (see "Settings: a screen over the tabs")
+* Settings screen over the tabs: Appearance, Backup, Library statistics, About (see "Settings: a screen over the tabs")
 
 ## Version 0.3 — synchronized lyrics
 
@@ -165,4 +174,4 @@ Not in any list:
 ## Postponed
 
 * YouTube downloading (0.5) — "Get" tab stays a placeholder until then
-* Settings screen — ✅ screen and Appearance; backup buttons, Library statistics and About still to move/add
+* Settings screen — ✅ done (Appearance, Backup, Library, About); listening statistics → IDEAS.md #13

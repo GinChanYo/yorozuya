@@ -1293,3 +1293,40 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - The gear is only on the Queue tab, and the top row there is getting crowded; Shuffle/Repeat could become icons (`ic_shuffle_on`, `ic_repeat_on` already exist).
 - Subheadings "Theme"/"Mode" use `titleMedium`, larger than the section title (`titleSmall`); `labelLarge` if it looks off.
 - Listening statistics (hours, most played) need a new table and events from the service — moved to IDEAS.md next to achievements.
+
+---
+
+## 2026-11-29 — Settings finished: Backup, About, Library statistics
+
+### Changed: backup export/import moved to Settings → Backup
+- `PlaylistsScreen` lost `onImport` / `onExport` and both `IconButton`s; `SettingsScreen(onBack, onImport, onExport, themeSettings, stats, modifier)` got them. The lambdas moved unchanged: `importLauncher` / `exportLauncher` stay in `AppScaffold`, the screens only report the tap.
+- **`BackupSettings(onImport, onExport)`:** two `ListItem`s. `ListItem` = a ready-made list row with slots: `headlineContent` (main text), `supportingContent` (grey line under it), `leadingContent` (icon), `trailingContent` (right side). Text styles come from the slot, so a plain `Text("...")` is enough; padding and height are built in. `Modifier.clickable(onClick = onExport)` makes the whole row tappable.
+- Icons reuse `ic_backup` / `ic_backup_restore`, `contentDescription = null`: the row text already says it, TalkBack would read it twice.
+- **Lists header height:** without the `IconButton`s (48dp) the header got shorter and the list jumped up. `Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(...)`: `heightIn(min)` = at least 48dp but may grow with a larger system font, unlike `height(48.dp)`. `Row` + `weight(1f)` are kept for future buttons.
+
+### Added: Settings → About
+- `build.gradle.kts`: `versionName = "0.2.0-dev"` (the tag `v0.1.0` is 39 commits old, 0.2 is in progress; see "Version name between releases" in DECISIONS.md), `buildFeatures { buildConfig = true }`. Gradle then generates `BuildConfig` in `io.github.ginchanyo.yorozuya` with `VERSION_NAME`, `VERSION_CODE`, `DEBUG`. Off by default in new AGP; red in the IDE until Make Project.
+- `AboutSettings()`: "Version" (`Text(BuildConfig.VERSION_NAME)`, tap copies it with `LocalClipboardManager.current.setText(AnnotatedString(...))`), "Source code" (`REPO_URL`, tap → `LocalUriHandler.current.openUri(REPO_URL)`, opens the browser). New icons `ic_info`, `ic_code` (Vector Asset).
+- `.current` of a `CompositionLocal` is read at the top of the composable body (`val uriHandler = LocalUriHandler.current`); `onClick` is not composable, so only `openUri` is called there.
+- `private const val REPO_URL`: file-level constant, used in the text and in the click.
+
+### Added: Settings → Library
+- `data class LibraryStats(tracks, filteredTracks, folders, totalDurationMs, playlists, favorites)`: one object instead of six parameters.
+- `AppScaffold`: `val libraryStats = remember(allTracks, tracks, playlists, favoritesCount) { LibraryStats(...) }`. Folders: `allTracks.map { it.relativePath }.distinct().size` (only folders that hold tracks). Duration: `allTracks.sumOf { it.duration }` (`Long`, type from the lambda). Everything else was already computed.
+- `formatTotalDuration(ms)` next to `formatTime` in `NowPlayingBar.kt`: minutes via `ms / 60_000` (`_` only for readability), then `/` and `%` into days/hours/minutes; `when { }` without a subject picks `"2 d 3 h"` / `"12 h 5 min"` / `"45 min"`. `coerceAtLeast(0)` guards against a negative duration.
+- `LibrarySettings(stats)`: one `ListItem` per number with the value in `trailingContent = { Text("${stats.tracks}") }`. "After folder filter" is wrapped in a plain `if (stats.filteredTracks != stats.tracks)`: when false, the row isn't composed at all.
+- Section order: Appearance, Backup, Library, About.
+
+### Bugs fixed during development
+- **Placeholder texts copied from an example** ("Main line") ended up in both backup rows.
+- **`supportingContent = { BuildConfig.VERSION_NAME }`:** the lambda returned a string instead of drawing it. Compiles (the value is dropped, `Unit` expected), shows an empty line. Needs `{ Text(...) }`.
+- **`{ //github.com/... }`:** `//` started a comment, the closing `}` went into it → unbalanced braces. A string literal needs quotes.
+- **`AboutSettings` written but never called** in `SettingsScreen` → nothing on screen.
+- **Auto-import `android.provider.Settings`** appeared while typing "Settings" — unused, removed.
+- **`stats = LibraryStats`:** the class name instead of the variable `libraryStats` → "Classifier 'LibraryStats' does not have a companion object". Kotlin is case-sensitive.
+
+### Known issues / next steps
+- `LocalClipboardManager` is deprecated (compiler warning): `LocalClipboard` with the suspend `setClipEntry(ClipEntry(...))` replaces it, needs a coroutine (`rememberCoroutineScope`).
+- The gear is still only on the Queue tab, and the top row there is crowded; Shuffle/Repeat could become icons.
+- Subheadings "Theme"/"Mode" use `titleMedium`, larger than the section title (`titleSmall`).
+- Listening statistics → IDEAS.md #13.

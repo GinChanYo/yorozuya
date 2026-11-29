@@ -69,6 +69,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Function type with receiver `A.(String) -> Unit` | Function called *on* an `A` (inside it `this` is `A`), e.g. `RowScope.() -> Unit` of `Row { }`. Own slot: `content: @Composable ColumnScope.() -> Unit`, called as `content()` inside a `Column`. |
 | Parameter without default | Must be passed at **every** call: "No value passed for parameter 'x'". |
 | `Unit` | "No value" type (`void`). |
+| `LibraryStats` vs `libraryStats` | Names are case-sensitive: the class name used as a value → "Classifier 'X' does not have a companion object". |
+| `60_000` | `_` in a number literal only for readability (C++14 `60'000`). |
 | `by` (delegation) | `var x by mutableStateOf(0)` — reads/writes go through the delegate's `getValue`/`setValue`. |
 | String templates `"$x"`, `"${a.b}"` | String interpolation (`$"{x}"`). |
 | `"\${x}"` | `\$` escapes the dollar: the text `${x}` is kept literally, no interpolation (and no compile error). |
@@ -106,6 +108,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `also { }` | Do something with the value (`it`), return the value itself: `build().also { instance = it }`. |
 | `flatMap { }` | Each item → list, merged (`SelectMany`). |
 | `filter { }` | Keep matching (`Where`). |
+| `distinct()` | Drop duplicates (`Distinct`): `tracks.map { it.relativePath }.distinct().size` = number of folders. |
+| `sumOf { it.duration }` | Sum of what the lambda returns (`Sum`); result type comes from the lambda (`Long` here). |
+| `x.coerceAtLeast(0)` | `x`, but not less than `0` (`Math.Max(x, 0)`); also `coerceAtMost`, `coerceIn(a, b)`. |
 | `groupBy { }` | Map key → list of items (`GroupBy`). |
 | `groupingBy { it.key }.eachCount()` | `Map<key, count>` (SQL `GROUP BY ... COUNT(*)`). |
 | `singleOrNull()` | The only element, or `null` if the list has 0 **or several** (`SingleOrDefault` without the exception). |
@@ -231,6 +236,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `DisposableEffect(key) { ... onDispose { } }` | Effect with cleanup when leaving composition. |
 | `produceState(initial, key) { value = ... }` | Coroutine that produces state; returns `State`, read `.value`. |
 | `LocalContext.current` | Current `Context` inside a composable. |
+| `LocalUriHandler.current.openUri(url)` | Open a link in the browser (an `Intent` inside). |
+| `LocalClipboardManager.current.setText(AnnotatedString(x))` | Copy text. Deprecated: `LocalClipboard` (suspend `setClipEntry`) replaces it. |
+| `CompositionLocal` `.current` | Read only in a composable body, not inside `onClick` (not composable): `val h = LocalUriHandler.current` at the top, `h.openUri(...)` in the lambda. |
 | `rememberLauncherForActivityResult(contract) { result -> }` | Launcher for system dialogs (permission, file save/open). `launcher.launch(...)`. Must be declared after everything its lambda uses. |
 | `rememberLazyListState()` | Scroll state of a `LazyColumn`. |
 | `remember(key) { LazyListState() }` | New scroll state each time `key` changes (e.g. per opened playlist). |
@@ -281,6 +289,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `aspectRatio(1f)` | Height = width × ratio (square). |
 | `padding(...)` | Space around content; order matters: `.padding().clickable()` leaves the padding outside the tap area, `.clickable().padding()` includes it. |
 | `weight(1f)` | Share leftover space in `Row`/`Column` (only in `RowScope`/`ColumnScope`). |
+| `heightIn(min = 48.dp)` | At least this tall, may grow (unlike `height`, which clips bigger content). Before `padding` = size of the whole element. |
 | `align(...)` | Position a child inside `Box` (only in `BoxScope`). |
 | `clickable(onClick = ...)` | Make tappable. |
 | `combinedClickable(onClick, onLongClick)` | Tap + long press in one modifier; `onLongClick = null` = no long press. |
@@ -338,6 +347,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Switch(checked, onCheckedChange)` | On/off toggle. |
 | `SingleChoiceSegmentedButtonRow { SegmentedButton(selected, onClick, shape = SegmentedButtonDefaults.itemShape(i, n)) { } }` | Connected row of options, one selected. |
 | `HorizontalDivider()` | Horizontal line. |
+| `ListItem(headlineContent, supportingContent, leadingContent, trailingContent, modifier)` | Ready-made list row with slots: main text, grey line under it, left icon, right value. Styles come from the slot (no `style`/`color` on `Text`), padding/height built in. Clickable via `Modifier.clickable`. |
+| `supportingContent = { Text(x) }` vs `{ x }` | A slot must *draw*: a lambda that only returns a string compiles (the value is dropped to `Unit`) and shows nothing. |
 | `Box { TextButton(onClick = { expanded = true }) { }; DropdownMenu(expanded, onDismissRequest = { expanded = false }) { DropdownMenuItem(text = { Text(..) }, onClick = { }) } }` | Popup menu. It opens next to its **parent**, so the button and the menu share one `Box`. `onDismissRequest` = tap outside. |
 
 ## 10. Media3 (playback)
@@ -422,6 +433,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `app/build.gradle.kts` | App module build script; `dependencies { implementation(...) }`. |
 | `platform(libs.androidx.compose.bom)` | Compose BOM: supplies one matching set of versions, so Compose libraries are listed without versions. Never remove it. |
 | Gradle sync | Android Studio re-reads build files (elephant icon / "Sync Now"). Needed after every build file change: Gradle in the terminal may build fine while the IDE still shows "Unresolved reference". |
+| `versionName` / `versionCode` | Version string for people ("0.2.0-dev") / integer Android compares to decide if an APK is newer (bump on release). |
+| `buildFeatures { buildConfig = true }` | Generate `BuildConfig` (`VERSION_NAME`, `VERSION_CODE`, `DEBUG`) in the app package at build time; off by default in new AGP. Red in the IDE until Make Project (Ctrl+F9). |
 | `group:artifact:version` | Maven coordinate; group becomes the folder path on the repository (`androidx.room3` → `androidx/room3/`). |
 | `[plugins]` + `alias(libs.plugins.x)` | Gradle plugin from the catalog; `apply false` in the root file, applied in `app`. |
 | KSP, `ksp(libs.x)` | Kotlin Symbol Processing: generates code from annotations at build time (Room). |
@@ -435,19 +448,24 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `TrackLoader.kt` | `loadTracks(context): List<Track>` | Query MediaStore for music. |
 | `Tabs.kt` | `enum class Tab(label, icon)` | `QUEUE`, `NOW_PLAYING`, `PLAYLISTS`, `STORAGE`, `DOWNLOADER`; icon = `R.drawable.ic_*`. |
 | `MainActivity.kt` | `MainActivity` | Entry point; `rememberThemeSettings()` + `YorozuyaTheme(theme, mode, amoled) { AppScaffold(themeSettings) }`. |
-| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher`; `bottomBar` = mini player + `NavigationBar`. |
+| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`; `bottomBar` = mini player + `NavigationBar`. |
 | `QueueScreen.kt` | `QueueScreen(player, tracks, source, sources, onSourceChange, hasPermission, listState, showMessage, onTrackLongClick, onSettingsClick)` | Queue tab: gear + list dropdown + shuffle/repeat buttons, the chosen list (real queue if it's playing, dimmed if not). Auto-scroll lives in `AppScaffold`. |
 | `QueueSource.kt` | `sealed interface QueueSource { Library, Favorites, Playlist(id) }` | Which list the queue was started from / is picked in the Queue dropdown. |
 | | `QueueSource.toPrefString()`, `queueSourceFromPrefString(text)` | `"library"` / `"favorites"` / `"playlist:42"` for prefs; `null` for broken text. |
 | `MainActivity.kt` | `Placeholder(name)` | Stub screen for unfinished tabs ("Get"). |
-| `SettingsScreen.kt` | `SettingsScreen(onBack, themeSettings, modifier)` | Settings over the tab content: back arrow + title, scrolling sections, `BackHandler`. |
+| `SettingsScreen.kt` | `SettingsScreen(onBack, onImport, onExport, themeSettings, stats, modifier)` | Settings over the tab content: back arrow + title, scrolling sections (Appearance, Backup, Library, About), `BackHandler`. |
 | | `SettingsSection(title) { content }` | One section: colored title + `ColumnScope` slot. |
+| | `data class LibraryStats(tracks, filteredTracks, folders, totalDurationMs, playlists, favorites)` | Numbers for Settings → Library, computed in `AppScaffold` (`libraryStats`). |
+| | `BackupSettings(onImport, onExport)` | Import/export rows; only report the tap, launchers live in `AppScaffold`. |
+| | `LibrarySettings(stats)` | One `ListItem` per number; "After folder filter" only when the filter hides something. |
+| | `AboutSettings()`, `REPO_URL` | Version (`BuildConfig.VERSION_NAME`, tap copies it), repository link (`LocalUriHandler`). |
 | `TrackList.kt` | `TrackList(tracks, currentTrackId, isPlaying, listState, onTrackClick, onTrackLongClick?, bottomPadding)` | Scrollable track list; `bottomPadding` is unused now. |
 | | `TrackRow(track, isCurrent, isPlaying, onClick, onLongClick?, dragHandle?)` | One row: cover + title/artist (+ optional drag handle at the end); tap + long press. |
 | | `LazyListState.centerOn(index, animate)` | Scroll so the item is centered; no-op if fully visible. Used for Queue and the opened playlist. |
 | `ReorderableTrackList.kt` | `ReorderableTrackList(tracks, currentTrackId, isPlaying, listState, onTrackClick, onTrackLongClick, onMove, onDragEnd)` | Track list with drag handles; reports moves, owns no order itself. |
 | `NowPlayingBar.kt` | `NowPlayingBar(track, isPlaying, onPlayPauseClick, onPreviousClick, onNextClick, onClick, player)` | Mini player in `bottomBar`: thin progress line, cover, title, prev/play/next icons; tap opens "Now". Hidden on the "Now" tab. |
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
+| | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
 | `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite)` | "Now" tab: big cover, info, favorite button, slider, all controls. |
 | `Artwork.kt` | `rememberArtwork(uri, sizePx): ImageBitmap?` | Load embedded cover off the main thread. |
@@ -481,7 +499,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `PlaylistTrackEntity.kt` | `PlaylistTrackEntity(playlistId, trackId, position)` | Row of table `playlist_tracks`; cascade-deleted with its playlist. |
 | `PlaylistDao.kt` | `observePlaylists()`, `createPlaylist()`, `deletePlaylist(id)`, `observeTrackIds(id)`, `topPosition(id)`, `bottomPosition(id)`, `insertTrack(row)`, `addTrack(): Boolean`, `removeTrack()`, `observeAllTracks()`, `rename()`, `getAllPlaylists()`, `getTrackIds(id)`, `setPosition()`, `reorder(id, ids)` | Playlist queries. |
 | `PlaylistTarget.kt` | `sealed interface PlaylistTarget { Favorites, Custom(id) }` | Which list is opened on the Playlists tab. |
-| `PlaylistsScreen.kt` | `PlaylistsScreen(playlists, favoritesCount, onOpen, onCreate, counts, onImport, onExport)` | Playlists tab: header with import/export buttons, Favorites + playlists with track counts + "New Playlist" dialog. |
+| `PlaylistsScreen.kt` | `PlaylistsScreen(playlists, favoritesCount, onOpen, onCreate, counts)` | Playlists tab: header (title only, `heightIn(min = 48.dp)`), Favorites + playlists with track counts + "New Playlist" dialog. |
 | | `PlaylistNameDialog(title, confirmLabel, initialName, onConfirm, onDismiss)` | Name input dialog, shared by create and rename. |
 | `PlaylistDetailScreen.kt` | `PlaylistDetailScreen(title, tracks, player, listState, onBack, onDelete?, onRemoveTrack, onRename?, onReorder?)` | Opened playlist: header with back/rename/delete, reorderable track list, `BackHandler`, long press → remove dialog. |
 | `TrackActionsDialog.kt` | `TrackActionsDialog(track, isFavorite, playlists, onToggleFavorite, onAddTo, onDismiss)` | Long-press menu: favorite toggle + "Add to <playlist>". |
