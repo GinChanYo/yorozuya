@@ -131,7 +131,7 @@ fun AboutSettings() {
         modifier = Modifier.clickable {
             scope.launch {
                 val clipEntry = ClipData.newPlainText("Version", BuildConfig.VERSION_NAME).toClipEntry()
-                // setClipEntry — suspend-функция (не блокирует UI), поэтому запускаем корутину из обычного onClick
+                // setClipEntry - suspend-function (does not block UI), that's why launch coroutine from ordinary onClick
                 clipboard.setClipEntry(clipEntry)
             }
         }
