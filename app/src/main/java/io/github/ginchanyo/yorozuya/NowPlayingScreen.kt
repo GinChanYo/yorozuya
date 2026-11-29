@@ -1,6 +1,5 @@
 package io.github.ginchanyo.yorozuya
 
-import android.hardware.LutProperties
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -56,8 +55,25 @@ fun NowPlayingScreen(
     val artwork = rememberArtwork(track.uri)
 
     // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
-    val lyrics by produceState<LyricsResult>(initialValue = LyricsResult.Loading, track.id) {
-        value = fetchLyrics(track)
+    // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
+    val lyrics by produceState<LyricsResult>(
+        initialValue = LyricsCache.get(track.id) ?: LyricsResult.Loading,
+        track.id
+    ) {
+        val cached = LyricsCache.get(track.id)
+
+        if (cached != null) {
+            value = cached
+            // Labeled return: leaves only this lambda, not the whole NowPlayingScreen
+            return@produceState
+        }
+        // The key restarts only the coroutine, the state keeps the previous track's value.
+        // Reset it, or the old lyrics stay on screen until the new ones arrive
+        value = LyricsResult.Loading
+        // Back on the main thread after fetchLyrics, so touching LyricsCache here is safe
+        val result = fetchLyrics(track)
+        LyricsCache.put(track.id, result)
+        value = result
     }
 
     Column(

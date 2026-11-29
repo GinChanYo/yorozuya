@@ -39,6 +39,26 @@ sealed interface LyricsResult {
     data class Error(val message: String) : LyricsResult
 }
 
+// In-memory lyrics cache by track id. object = singleton (like a static class in C#): created on first
+// access and lives as long as the app process, so it survives the Now screen leaving composition on tab switch.
+// Plain mutableMapOf is not thread-safe: use it only from the main thread (the produceState body),
+// never from inside fetchLyrics, which runs on Dispatchers.IO
+object LyricsCache {
+    private val cache = mutableMapOf<Long, LyricsResult>()
+
+    // cache[id] returns null when the key is missing (like TryGetValue, without the out parameter)
+    fun get(trackId: Long): LyricsResult? = cache[trackId]
+
+    // The "what to cache" rule lives here, so callers can't break it. Error is never stored: one lost
+    // connection would stick to the track until restart. NotFound is stored - the database won't change in a minute
+    fun put(trackId: Long, result: LyricsResult){
+        if (result is LyricsResult.Error || result == LyricsResult.Loading){
+            return
+        }
+        cache[trackId] = result
+    }
+}
+
 // Loads lyrics from LRCLIB by name, artist, duration and (optionally) album
 suspend fun fetchLyrics(track: Track): LyricsResult {
     if (track.artist == null) return LyricsResult.NotFound
