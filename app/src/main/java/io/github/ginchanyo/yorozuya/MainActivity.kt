@@ -367,7 +367,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         Box(modifier = Modifier.padding(innerPadding)){
             // Only the selected tab's screen is in composition; when is exhaustive over the enum, so no else needed
             // Instead of the tab, settings screen can be shown
-            if (showSettings) SettingsScreen(onBack = {showSettings = false}, themeSettings = themeSettings)
+            if (showSettings) SettingsScreen(
+                onBack = {showSettings = false},
+                onImport = {importLauncher.launch(arrayOf("application/json")) },
+                onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.json") },
+                themeSettings = themeSettings)
             else when (currentTab){
                 Tab.QUEUE -> QueueScreen(
                     player = player,
@@ -399,9 +403,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                                 val id = playlistDao.createPlaylist(PlaylistEntity(name = name))
                                 openedList = PlaylistTarget.Custom(id)
                             }
-                        },
-                        onImport = {importLauncher.launch(arrayOf("application/json")) },
-                        onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.json") }
+                        }
                     )
 
                     else -> PlaylistDetailScreen(

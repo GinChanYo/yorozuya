@@ -1,6 +1,7 @@
 package io.github.ginchanyo.yorozuya
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +26,13 @@ import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
 // Settings: shown over the tab content, not a tab of its own.
 // Closed by the back arrow, system back (BackHandler) or tapping any tab in NavigationBar
 @Composable
-fun SettingsScreen(onBack: () -> Unit, themeSettings: ThemeSettings, modifier: Modifier = Modifier) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+    themeSettings: ThemeSettings,
+    modifier: Modifier = Modifier
+) {
     BackHandler(onBack = onBack)
     // Column - header on top, sections below it.
     // verticalScroll - plain Column doesn't scroll; rememberScrollState keeps the scroll offset across recompositions.
@@ -43,6 +51,7 @@ fun SettingsScreen(onBack: () -> Unit, themeSettings: ThemeSettings, modifier: M
         }
         // Trailing lambda: the last parameter (content) is written outside the parentheses
         SettingsSection("Appearance") { AppearanceSettings(themeSettings) }
+        SettingsSection("Backup") { BackupSettings(onImport, onExport) }
     }
 }
 
@@ -61,4 +70,23 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
         // Called inside Column, so the receiver (ColumnScope) is provided by it
         content()
     }
+}
+
+// Content of the "Backup" section: two clickable rows. They only report the tap -
+// the system file dialogs (launchers) and the backup logic live in AppScaffold.
+// ListItem - Material row with slots (headline, supporting text, leading icon); gives its own padding/height
+@Composable
+fun BackupSettings(onImport: () -> Unit, onExport: () -> Unit) {
+    ListItem(
+        headlineContent = { Text("Import backup") },
+        supportingContent = { Text("Restore favorites and playlists from a file") },
+        leadingContent = { Icon(painterResource(R.drawable.ic_backup_restore), contentDescription = null) },
+        modifier = Modifier.clickable(onClick = onImport)
+    )
+    ListItem(
+        headlineContent = { Text("Export backup") },
+        supportingContent = { Text("Save favorites and playlists to a file") },
+        leadingContent = { Icon(painterResource(R.drawable.ic_backup), contentDescription = null) },
+        modifier = Modifier.clickable(onClick = onExport)
+    )
 }
