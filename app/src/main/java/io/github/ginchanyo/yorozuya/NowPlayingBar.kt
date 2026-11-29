@@ -103,3 +103,18 @@ fun formatTime(ms: Long): String {
     val totalSeconds = ms / 1000
     return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
+
+// Long durations (whole library): "45 min", "12 h 5 min", "2 d 3 h" - formatTime would give "4523:17".
+// Seconds are dropped; coerceAtLeast(0) guards against a broken negative duration from MediaStore
+fun formatTotalDuration(ms: Long): String {
+    val totalMinutes = (ms / 60_000).coerceAtLeast(0)
+    val days = totalMinutes / (24 * 60)
+    val hours = (totalMinutes % (24 * 60)) / 60
+    val minutes = totalMinutes % 60
+
+    return when {
+        days > 0 -> "$days d $hours h"
+        hours > 0 -> "$hours h $minutes min"
+        else -> "$minutes min"
+    }
+}

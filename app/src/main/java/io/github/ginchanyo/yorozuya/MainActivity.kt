@@ -185,6 +185,20 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
     val favoritesCount = remember(favoriteIds, tracksById) { favoriteIds.count { it in tracksById } }
 
+    // Numbers for Settings -> Library; recomputed only when the library, filter result or lists change.
+    // Folders = distinct folders that hold tracks directly (empty parent folders don't count).
+    // Total duration is summed over the whole library, not the filtered part
+    val libraryStats = remember(allTracks, tracks, playlists, favoritesCount) {
+        LibraryStats(
+            tracks = allTracks.size,
+            filteredTracks = tracks.size,
+            folders = allTracks.map { it.relativePath }.distinct().size,
+            totalDurationMs = allTracks.sumOf { it.duration },
+            playlists = playlists.size,
+            favorites = favoritesCount
+        )
+    }
+
     val openedTracks = remember(tracksById, openedTrackIds) {
         openedTrackIds.mapNotNull { tracksById[it] }
     }
@@ -368,10 +382,12 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             // Only the selected tab's screen is in composition; when is exhaustive over the enum, so no else needed
             // Instead of the tab, settings screen can be shown
             if (showSettings) SettingsScreen(
-                onBack = {showSettings = false},
-                onImport = {importLauncher.launch(arrayOf("application/json")) },
+                onBack = { showSettings = false },
+                onImport = { importLauncher.launch(arrayOf("application/json")) },
                 onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.json") },
-                themeSettings = themeSettings)
+                themeSettings = themeSettings,
+                stats = libraryStats
+            )
             else when (currentTab){
                 Tab.QUEUE -> QueueScreen(
                     player = player,

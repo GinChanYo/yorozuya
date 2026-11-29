@@ -26,6 +26,17 @@ import androidx.compose.ui.unit.dp
 import io.github.ginchanyo.yorozuya.ui.theme.AppearanceSettings
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
 
+// Numbers for the "Library" section, computed in AppScaffold (where the data lives) and passed in as one object
+// instead of six separate parameters. data class - like a C# record: equals/hashCode/toString/copy are generated
+data class LibraryStats(
+    val tracks: Int,
+    val filteredTracks: Int,
+    val folders: Int,
+    val totalDurationMs: Long,
+    val playlists: Int,
+    val favorites: Int,
+)
+
 // Settings: shown over the tab content, not a tab of its own.
 // Closed by the back arrow, system back (BackHandler) or tapping any tab in NavigationBar
 @Composable
@@ -34,6 +45,7 @@ fun SettingsScreen(
     onImport: () -> Unit,
     onExport: () -> Unit,
     themeSettings: ThemeSettings,
+    stats: LibraryStats,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -55,6 +67,7 @@ fun SettingsScreen(
         // Trailing lambda: the last parameter (content) is written outside the parentheses
         SettingsSection("Appearance") { AppearanceSettings(themeSettings) }
         SettingsSection("Backup") { BackupSettings(onImport, onExport) }
+        SettingsSection("Library") { LibrarySettings(stats) }
         SettingsSection("About") { AboutSettings() }
     }
 }
@@ -113,5 +126,42 @@ fun AboutSettings() {
         supportingContent = { Text(REPO_URL) },
         leadingContent = { Icon(painterResource(R.drawable.ic_code), contentDescription = null) },
         modifier = Modifier.clickable { uriHandler.openUri(REPO_URL) }
+    )
+}
+
+// Content of the "Library" section: one row per number, label on the left, value on the right (trailingContent).
+// The folder filter row is a plain "if": when the filter hides nothing, the row isn't composed at all
+@Composable
+fun LibrarySettings(stats: LibraryStats) {
+    ListItem(
+        headlineContent = { Text("Tracks") },
+        trailingContent = { Text("${stats.tracks}") }
+    )
+
+    if (stats.filteredTracks != stats.tracks) {
+        ListItem(
+            headlineContent = { Text("After folder filter") },
+            trailingContent = { Text("${stats.filteredTracks}") }
+        )
+    }
+
+    ListItem(
+        headlineContent = { Text("Folders") },
+        trailingContent = { Text("${stats.folders}") }
+    )
+
+    ListItem(
+        headlineContent = { Text("Total duration") },
+        trailingContent = { Text(formatTotalDuration(stats.totalDurationMs)) }
+    )
+
+    ListItem(
+        headlineContent = { Text("Playlists") },
+        trailingContent = { Text("${stats.playlists}") }
+    )
+
+    ListItem(
+        headlineContent = { Text("Favorites") },
+        trailingContent = { Text("${stats.favorites}") }
     )
 }
