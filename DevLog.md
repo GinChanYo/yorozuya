@@ -1345,3 +1345,46 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - No feedback after copying on Android 12 and older (13+ shows a system popup); a Snackbar via `showMessage` if needed.
 - The gear is still only on the Queue tab, and the top row there is crowded; Shuffle/Repeat could become icons.
 - Subheadings "Theme"/"Mode" use `titleMedium`, larger than the section title (`titleSmall`).
+
+---
+
+## 2026-11-29 — Lyrics from LRCLIB: OkHttp, raw text on "Now", in-memory cache
+
+### Added: OkHttp and the `INTERNET` permission
+- `libs.versions.toml`: `okhttp = "5.4.0"` in `[versions]` and `okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }` in `[libraries]`; `implementation(libs.okhttp)` in `app/build.gradle.kts`. Why not Retrofit/Ktor: see "Lyrics: plain OkHttp, state on the Now screen" in DECISIONS.md.
+- Manifest: `<uses-permission android:name="android.permission.INTERNET" />`. A normal permission: granted at install, no dialog.
+
+### Added: `Lyrics.kt`
+- **`LrcLibResponse`:** `@Serializable` model of the `/api/get` answer (`id: Long`, `trackName`, `artistName`, `instrumental`, `plainLyrics?`, `syncedLyrics?`), every field with a default so a missing field doesn't break parsing.
+- **`sealed interface LyricsResult`:** `Loading`, `NotFound`, `Instrumental` (`data object`) and `Found(plain?, synced?)`, `Error(message)` (`data class`). `Found` keeps only the texts: the screen doesn't need to know LRCLIB's format.
+- **File-level helpers:** `private val httpClient by lazy { OkHttpClient() }` (one client per app, it holds a connection pool; `by lazy` = the `@Volatile` + double check from `YorozuyaDatabase.get()` in one word), `private val lyricsJson = Json { ignoreUnknownKeys = true }`, `USER_AGENT = "Yorozuya/${BuildConfig.VERSION_NAME} ($REPO_URL)"`. `REPO_URL` in `SettingsScreen.kt` lost `private` to be shared.
+- **`suspend fun fetchLyrics(track)`:**
+  - `track.artist == null` → `NotFound` before any network call; after the check `track.artist` is smart-cast to `String`.
+  - The rest in `withContext(Dispatchers.IO)`: `"https://lrclib.net/api/get".toHttpUrl().newBuilder()` + `addQueryParameter` (escapes spaces and `&`), `duration` = `track.duration / 1000`, `album_name` added only inside `if (track.album != null)` — so the builder is kept in a `val` and built after the `if`.
+  - `Request.Builder().url(...).header("User-Agent", USER_AGENT)`, then `httpClient.newCall(request).execute().use { response -> when { ... } }`: `use` closes the `Response`. `404` → `NotFound`, other non-2xx → `Error("HTTP code")`, otherwise `response.body.string()` → `lyricsJson.decodeFromString`, then `instrumental` → `Instrumental`, both texts `isNullOrBlank()` → `NotFound`, else `Found`.
+  - `try` is an expression: `catch (e: IOException)` and `catch (e: SerializationException)` return `Error`. No `catch (e: Exception)`, so `CancellationException` passes through by itself.
+  - The `when` is the last expression of `use { }` — no `return` inside lambdas.
+- **`object LyricsCache`:** private `mutableMapOf<Long, LyricsResult>()`, `get(trackId) = cache[trackId]`, `put(trackId, result)` skips `Error` and `Loading` — the rule lives in one place. Plain map, so main thread only.
+
+### Changed: `NowPlayingScreen` shows the lyrics
+- `val lyrics by produceState<LyricsResult>(initialValue = LyricsCache.get(track.id) ?: Loading, track.id) { ... }` after the early `return` for `track == null`, so `track` is non-null. Explicit `<LyricsResult>`, otherwise the type would be `Loading` only.
+- Body: cached → `value = cached; return@produceState` (labeled return leaves only the lambda); otherwise `value = Loading`, `fetchLyrics`, `LyricsCache.put`, `value = result`. Back on the main thread after `fetchLyrics`, so touching the cache is safe.
+- `initialValue` from the cache: returning to the tab shows the lyrics on the first frame without a "Loading" flash.
+- `Spacer(Modifier.weight(1f))` replaced with `Box(Modifier.weight(1f).padding(vertical = 16.dp).fillMaxWidth().verticalScroll(rememberScrollState()))`: `weight` sets the height from outside, scrolling works inside it; on the `Column` itself the two would crash (infinite height vs weight). Controls stay at the bottom.
+- `when (val l = lyrics)` over the five variants, no `else`; `l` because a `by` property can't be smart-cast. `Found` → `Text(l.plain?.takeIf { it.isNotBlank() } ?: l.synced ?: "")` (synced text still with its `[mm:ss.xx]` stamps).
+- Checked on the device: lyrics appear, no new `Fetching:` in Logcat after switching tabs, an earlier track's lyrics come from the cache.
+
+### Bugs fixed during development
+- **Retrofit + Gson + `logging-interceptor` 4.12 instead of OkHttp**, with versions only in `[versions]`: no `[libraries]` entries → `libs.retrofit` didn't exist. The catalog needs both: a version name and a library that refers to it via `version.ref`.
+- **URL without the path** (`"https://lrclib.net"`) after a cleanup: compiles, the home page answers 200 with HTML, parsing fails → always `Error`.
+- **Old lyrics stayed on screen after a track change.** `produceState` = `remember { mutableStateOf(initial) }` + `LaunchedEffect(key)`: the key restarts only the coroutine, the state keeps the previous value. Fixed by `value = Loading` before the request. It was then lost once more when the redundant `else` around it was removed — invisible on a fast network, shows up in airplane mode.
+- **Unused auto-import `android.hardware.LutProperties`** in `NowPlayingScreen.kt`, removed.
+
+### Known issues / next steps
+- Synced display: parse `syncedLyrics` into `(time, line)` and highlight the current line by the player position (0.3).
+- The lyrics area is small under a full-width cover; a cover ↔ lyrics toggle when styling.
+- `execute()` is blocking and isn't cancelled with the coroutine: a stale request still finishes on fast skipping (`okhttp-coroutines` later if needed).
+- `Found` may carry `""` in one of the fields; the screen handles it with `takeIf`, normalizing in `fetchLyrics` would be cleaner.
+- `NotFound` is cached until restart; revisit with the metadata override table (0.4).
+- Short texts ("Instrumental", "Lyrics not found") are left-aligned in a centered column.
+- Unrelated: `AcceptedResultBuilder(MediaSession)` constructor deprecated warning in `PlaybackService.kt:246`.

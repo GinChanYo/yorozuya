@@ -18,6 +18,7 @@ Motivation: Namida met all needs, but updated rarely and some features broke. Wa
 * Coil 3 — album art (requires a separate `coil-network-okhttp` artifact)
 * youtubedl-android — downloading from YouTube
 * LRCLIB — synchronized lyrics
+* OkHttp — HTTP for LRCLIB (and later MusicBrainz); responses parsed with kotlinx.serialization
 * MusicBrainz + Cover Art Archive — online album art
 
 `minSdk 33`. Reason: NewPipe/yt-dlp doesn't require desugaring on 33+, and no branching permission code is needed — `READ_MEDIA_AUDIO` exists since 33.
@@ -95,6 +96,14 @@ Sections:
 
 **Statistics split in two.** Library statistics (tracks, folders, total duration, playlists, favorites) are computed from what is already loaded — a Settings section. Listening statistics (hours listened, most played) need a new table and events written by the service on every track change; they are separate work and the base for achievements (IDEAS.md).
 
+### Lyrics: plain OkHttp, state on the Now screen
+
+**OkHttp, not Retrofit or Ktor.** LRCLIB needs one GET that returns JSON. Retrofit brings annotated interfaces and code generation (plus a second JSON parser, Gson) for one endpoint; Ktor is three more dependencies with its own engines and plugins. OkHttp only runs the request and returns a string, which is parsed with kotlinx.serialization like the backup. Own `lyricsJson` instance: the backup's settings belong to the backup format.
+
+**Request rules.** `/api/get` with `track_name`, `artist_name`, `duration` (seconds, `Track.duration` is ms) and `album_name` only when the album is known. No artist → `NotFound` without a request: LRCLIB matches by title + artist, and an untagged file's title is its file name. A `User-Agent` with the app name and repo link, as LRCLIB asks. 404 = `NotFound`, not an error.
+
+**State on the screen, cache in an `object`.** Lyrics are needed by one screen, so `produceState` lives in `NowPlayingScreen`, not in `AppScaffold`. The screen leaves composition on every tab switch, so the cache is a file-level `object LyricsCache` (in memory, until the app restarts). `Error` is never cached — one lost connection would stick to the track; `NotFound` is cached — the database won't change in a minute (revisit with the override table in 0.4).
+
 ### Version name between releases
 
 `versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.2.0-dev"`; the tag `v0.1.0` was set at the end of 0.1). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
@@ -163,7 +172,8 @@ Not in any list:
 
 ## Version 0.3 — synchronized lyrics
 
-* LRCLIB search and synced display on the "Now" tab
+* ✅ LRCLIB search: raw text under the cover, in-memory cache (see "Lyrics: plain OkHttp, state on the Now screen")
+* Synced display on the "Now" tab (parse `[mm:ss.xx]`, highlight the current line)
 * Manual lyrics offset adjustment
 
 ## Version 0.4 — metadata fixing and online cover art

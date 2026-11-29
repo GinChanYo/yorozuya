@@ -18,6 +18,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `?.` | Safe call: call only if not null, otherwise result is null. |
 | `?:` (Elvis) | Fallback if left side is null: `artist ?: "Unknown"`, `controller ?: return`. |
 | Smart cast | After `if (x == null) return`, compiler treats `x` as non-null. |
+| No smart cast on `by` / `var` properties | The value could change between check and use: `when (val l = lyrics) { is Found -> l.plain }` copies it into a local first. |
 | `data class` | Class with auto `equals`/`hashCode`/`toString`/`copy` (like C# `record`). |
 | `class A : B()` | Inheritance; `()` calls base constructor. |
 | `enum class Tab(val label: String, val icon: Int)` | Enum whose values carry properties; each value is a constructor call `QUEUE("Queue", R.drawable.ic_queue)`. |
@@ -26,14 +27,17 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `abstract class` / `abstract fun` | Can't be instantiated / no body, subclass implements it (same as C#). |
 | `interface` with bodiless `fun` | Contract; Room generates the implementing class for a `@Dao`. |
 | `@Volatile` | Field always read from memory, visible to all threads (C# `volatile`). |
+| `by lazy { X() }` | Created on first access, once, thread-safe: the `@Volatile` + double check pattern in one word. `private val httpClient by lazy { OkHttpClient() }`. |
 | `synchronized(lock) { }` | Only one thread at a time inside the block (C# `lock`). |
 | `const val` | Compile-time constant (C# `const`), primitives/String only. |
+| `public` | Default visibility in Kotlin (unlike C#): writing it is redundant, just drop `private`. |
 | `private` | Visible only inside the class/file. |
 | `class A(private val x: T)` | Constructor parameter that is also a field (C# primary constructor). |
 | `var x ... private set` | Public getter, private setter: anyone reads, only the class assigns. |
 | `lateinit var` | Non-null `var` assigned later (e.g. in `onCreate`), not in constructor. |
 | `inner class` | Nested class with access to the outer instance (plain nested = C# static nested). |
 | `object : Interface { }` | Anonymous object implementing an interface. |
+| `object LyricsCache { }` | Singleton (`static class`): created on first access, lives as long as the process, used by name `LyricsCache.get(id)`. |
 | `override fun` | Override a base/interface member (explicit keyword required). |
 | Shadowing | A local with the same name as a parameter hides it; Kotlin only warns ("Name shadowed"). |
 | `@Annotation` | Metadata, e.g. `@Composable`, `@Stable`, `@OptIn`. |
@@ -51,6 +55,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Java method parameters | No default values from Kotlin: `prefs.getString(key, null)`, the default must be passed. |
 | `return@LaunchedEffect` | Labeled return: exit only the lambda, not the outer function. |
 | `return@rememberLauncherForActivityResult` | Same labeled return; the label is the name of the function the lambda was passed to. |
+| `return` inside `use { }` / `withContext { }` | A plain `return` in a lambda would leave the outer function (or not compile in `withContext`): make the `when` the last expression instead, it becomes the lambda's result. |
+| `try` as expression | `val r = try { a() } catch (e: IOException) { b }`: the value of the last line of the branch that ran. |
 | Extension function `fun Track.toRef() = ...` | Declared outside the class, called like its method: `track.toRef()`; inside, `this` is the `Track` (C# extension method without `static`/`this`). |
 | `suspend fun LazyListState.centerOn(...)` | Extension functions can be `suspend` too. |
 | `class A(x: List<T>)` (no `val`) | Constructor parameter usable only while initializing fields (`private val index = x.groupBy { }`), not stored. |
@@ -138,6 +144,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `"%d:%02d".format(a, b)` | printf-style formatting. |
 | `?.let { }` | Run block only if not null; value is `it`. |
 | `x?.let { v -> Composable(v) }` | Draw something only while `x` is not null (e.g. a dialog for `actionTrack`). |
+| `isNullOrBlank()` | On `String?`: `true` for `null`, `""` and whitespace only. |
+| `a ?: b ?: ""` | Chained Elvis: first non-null value. |
 | `trim()`, `isNotBlank()` | Strip surrounding whitespace / has a non-space character. |
 | `takeIf { cond }` | The value if `cond` is true, otherwise `null`. With `?.`: `s?.takeIf { it != "x" }`. |
 | `run { }` | Run block with object as `this`. |
@@ -158,7 +166,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Flow<T>` | Stream of values over time (`IAsyncEnumerable`/`IObservable`); Room emits a new value on every table change. |
 | `flowOf(x)` | `Flow` that emits one fixed value (e.g. `flowOf(emptyList())` as a "nothing" branch). |
 | `flow.first { cond }` | Suspend until the flow emits a matching value, return it. |
-| `CancellationException` | Thrown inside a coroutine when it is cancelled. A general `catch (e: Exception)` would swallow it: put `catch (e: CancellationException) { throw e }` before it. |
+| `CancellationException` | Thrown inside a coroutine when it is cancelled. A general `catch (e: Exception)` would swallow it: put `catch (e: CancellationException) { throw e }` before it. Catching only specific types (`IOException`, `SerializationException`) lets it pass by itself. |
 
 ## 4. Android platform
 
@@ -191,6 +199,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `prefs.edit().remove(key).apply()` | Delete a key; `getX(key, default)` returns the default again. |
 | `Context.MODE_PRIVATE` | Outside an Activity/Service (e.g. in a composable) the constant needs the `Context.` prefix. |
 | `Manifest.permission.READ_MEDIA_AUDIO` | Runtime permission to read audio files. |
+| `<uses-permission android:name="android.permission.INTERNET" />` | Network access. Normal (not dangerous) permission: granted at install, no dialog. Forgotten → `SecurityException` from deep inside the network stack. |
+| `Log.d("Lyrics", "msg")` | Debug line in Logcat (`android.util.Log`); filter `package:mine tag:Lyrics`. |
 | `ContextCompat.checkSelfPermission(...)` | Is the permission granted? Compare with `PackageManager.PERMISSION_GRANTED`. |
 | `ActivityResultContracts.RequestPermission()` | Contract for the system permission dialog. |
 | SAF (Storage Access Framework) | System file dialogs: the user picks the file or place, the app gets a `Uri` to it. No storage permission needed. |
@@ -234,7 +244,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `rememberCoroutineScope()` | Scope for starting coroutines yourself, e.g. from `onClick`; cancelled when the composable leaves. |
 | `flow.collectAsState(initial)` | `Flow` → Compose `State`; recomposes on each new value. Wrap the flow in `remember { }` so it isn't recreated. |
 | `DisposableEffect(key) { ... onDispose { } }` | Effect with cleanup when leaving composition. |
-| `produceState(initial, key) { value = ... }` | Coroutine that produces state; returns `State`, read `.value`. |
+| `produceState(initial, key) { value = ... }` | Coroutine that produces state; returns `State`, read `.value` (or `val x by produceState<T>(...)`). The key restarts only the coroutine, **the state keeps the previous value**: reset it (`value = Loading`) at the start, or the old track's data stays on screen. |
 | `LocalContext.current` | Current `Context` inside a composable. |
 | `LocalUriHandler.current.openUri(url)` | Open a link in the browser (an `Intent` inside). |
 | `LocalClipboard.current` + `scope.launch { clipboard.setClipEntry(entry) }` | Copy to the clipboard. `setClipEntry` is `suspend` → called in a coroutine from `rememberCoroutineScope()`, not directly in `onClick`. Replaces deprecated `LocalClipboardManager.setText(AnnotatedString(x))`. |
@@ -290,6 +300,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `aspectRatio(1f)` | Height = width × ratio (square). |
 | `padding(...)` | Space around content; order matters: `.padding().clickable()` leaves the padding outside the tap area, `.clickable().padding()` includes it. |
 | `weight(1f)` | Share leftover space in `Row`/`Column` (only in `RowScope`/`ColumnScope`). |
+| `weight` + `verticalScroll` | On the same `Column` → crash (scrolling measures with infinite height, weight needs a finite one). Put a `Box(Modifier.weight(1f).verticalScroll(...))` inside instead: weight sets its height, scroll works within it. |
 | `heightIn(min = 48.dp)` | At least this tall, may grow (unlike `height`, which clips bigger content). Before `padding` = size of the whole element. |
 | `align(...)` | Position a child inside `Box` (only in `BoxScope`). |
 | `clickable(onClick = ...)` | Make tappable. |
@@ -394,6 +405,19 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Futures.immediateFuture(x)` | Already-completed future. |
 | `ImmutableList.of(...)` | Immutable list. |
 
+### OkHttp (HTTP, `okhttp3`)
+| Name | Meaning |
+|---|---|
+| `OkHttpClient()` | HTTP client; holds a thread and connection pool, so one per app (`by lazy`). |
+| `"https://x/api/get".toHttpUrl().newBuilder()` | URL builder (`import okhttp3.HttpUrl.Companion.toHttpUrl`). |
+| `.addQueryParameter(name, value)` | Adds `?name=value`, escaping spaces and `&` itself; never glue the string by hand. Optional parameter: keep the builder in a `val`, add inside `if`, `.build()` after. |
+| `Request.Builder().url(url).header("User-Agent", ua).build()` | Request description (GET by default). |
+| `client.newCall(request).execute()` | Run it, **blocking** → inside `withContext(Dispatchers.IO)`. Not cancelled when the coroutine is. |
+| `.execute().use { response -> }` | `Response` holds a connection: `use` closes it and returns it to the pool (`using`). |
+| `response.code`, `response.isSuccessful` | HTTP status / 200–299. 404 is a normal answer, not a failure. |
+| `response.body.string()` | Body as text; non-null in OkHttp 5, can be read once. |
+| `IOException` | No network, timeout, DNS failure. |
+
 ## 11. Room 3 (database, `androidx.room3`)
 
 | Name | Meaning |
@@ -424,6 +448,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `@Serializable data class X(...)` | Compiler plugin generates conversion to/from JSON for this class. |
 | `Json { encodeDefaults = true; ignoreUnknownKeys = true; prettyPrint = true }` | Configured instance. **By default a field equal to its default value is not written**; `ignoreUnknownKeys` = don't fail on fields from a newer format. |
 | `json.encodeToString(obj)` / `json.decodeFromString<X>(text)` | Object → JSON text / back. |
+| Decoding only | Of the `Json` settings only `ignoreUnknownKeys` matters when reading; `encodeDefaults`/`prettyPrint` are for writing. Separate instance per format (`backupJson`, `lyricsJson`). |
 | `import kotlinx.serialization.json.Json` | `Json` is in its own package (JSON is one of several formats). |
 
 ## 12. Gradle
@@ -468,7 +493,12 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite)` | "Now" tab: big cover, info, favorite button, slider, all controls. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite)` | "Now" tab: big cover, info, lyrics (`produceState` + `LyricsCache`, scrolling `Box` with `weight(1f)`), favorite button, slider, all controls. |
+| `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
+| | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
+| | `fetchLyrics(track): LyricsResult` | `suspend`, OkHttp GET on IO; no artist → `NotFound` without a request, album only if present, duration in seconds, `User-Agent` with `REPO_URL`. |
+| | `object LyricsCache { get(id), put(id, result) }` | In-memory cache by track id; `Error`/`Loading` are not stored. Main thread only. |
+| | `httpClient`, `lyricsJson`, `USER_AGENT` | Private file-level helpers. |
 | `Artwork.kt` | `rememberArtwork(uri, sizePx): ImageBitmap?` | Load embedded cover off the main thread. |
 | | `ArtworkThumb(uri, size, sizePx, modifier)` | Small rounded cover with "♪" fallback. |
 | `FolderPicker.kt` | `buildFolderList(tracks, includeSubfolders)` | `(path, count)` pairs for the Folders tab. |
