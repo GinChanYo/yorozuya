@@ -1,5 +1,6 @@
 package io.github.ginchanyo.yorozuya
 
+import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -16,15 +17,17 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.ginchanyo.yorozuya.ui.theme.AppearanceSettings
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
+import kotlinx.coroutines.launch
 
 // Numbers for the "Library" section, computed in AppScaffold (where the data lives) and passed in as one object
 // instead of six separate parameters. data class - like a C# record: equals/hashCode/toString/copy are generated
@@ -114,18 +117,38 @@ private const val REPO_URL = "https://github.com/GinChanYo/yorozuya"
 @Composable
 fun AboutSettings() {
     val uriHandler = LocalUriHandler.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+
     ListItem(
         headlineContent = { Text("Version") },
         supportingContent = { Text(BuildConfig.VERSION_NAME) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_info), contentDescription = null) },
-        modifier = Modifier.clickable { clipboardManager.setText(AnnotatedString(BuildConfig.VERSION_NAME)) }
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_info), contentDescription = null
+            )
+        },
+        modifier = Modifier.clickable {
+            scope.launch {
+                val clipEntry = ClipData.newPlainText("Version", BuildConfig.VERSION_NAME).toClipEntry()
+                // setClipEntry — suspend-функция (не блокирует UI), поэтому запускаем корутину из обычного onClick
+                clipboard.setClipEntry(clipEntry)
+            }
+        }
     )
+
     ListItem(
         headlineContent = { Text("Source code") },
         supportingContent = { Text(REPO_URL) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_code), contentDescription = null) },
-        modifier = Modifier.clickable { uriHandler.openUri(REPO_URL) }
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_code),
+                contentDescription = null
+            )
+        },
+        modifier = Modifier.clickable {
+            uriHandler.openUri(REPO_URL)
+        }
     )
 }
 
