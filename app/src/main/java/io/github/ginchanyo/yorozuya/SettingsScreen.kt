@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.ginchanyo.yorozuya.ui.theme.AppearanceSettings
@@ -52,6 +53,7 @@ fun SettingsScreen(
         // Trailing lambda: the last parameter (content) is written outside the parentheses
         SettingsSection("Appearance") { AppearanceSettings(themeSettings) }
         SettingsSection("Backup") { BackupSettings(onImport, onExport) }
+        SettingsSection("About") { AboutSettings() }
     }
 }
 
@@ -88,5 +90,24 @@ fun BackupSettings(onImport: () -> Unit, onExport: () -> Unit) {
         supportingContent = { Text("Save favorites and playlists to a file") },
         leadingContent = { Icon(painterResource(R.drawable.ic_backup), contentDescription = null) },
         modifier = Modifier.clickable(onClick = onExport)
+    )
+}
+
+private const val REPO_URL = "https://github.com/GinChanYo/yorozuya"
+
+// Content of the "About" section: app version and a link to the repository
+@Composable
+fun AboutSettings() {
+    val uriHandler = LocalUriHandler.current
+    ListItem(
+        headlineContent = { Text("Version") },
+        supportingContent = { Text(BuildConfig.VERSION_NAME) },
+        leadingContent = { Icon(painterResource(R.drawable.ic_info), contentDescription = null) }
+    )
+    ListItem(
+        headlineContent = { Text("Source code") },
+        supportingContent = { Text(REPO_URL) },
+        leadingContent = { Icon(painterResource(R.drawable.ic_code), contentDescription = null) },
+        modifier = Modifier.clickable { uriHandler.openUri(REPO_URL) }
     )
 }
