@@ -1330,3 +1330,18 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - The gear is still only on the Queue tab, and the top row there is crowded; Shuffle/Repeat could become icons.
 - Subheadings "Theme"/"Mode" use `titleMedium`, larger than the section title (`titleSmall`).
 - Listening statistics → IDEAS.md #13.
+
+---
+
+## 2026-11-29 — Copy version: LocalClipboard instead of deprecated LocalClipboardManager
+
+### Changed: `AboutSettings()` uses the new clipboard API
+- `LocalClipboardManager` (deprecated, compiler warning) → `val clipboard = LocalClipboard.current`.
+- `clipboard.setClipEntry(...)` is a `suspend` function: it can't be called directly from the `clickable` lambda. `val scope = rememberCoroutineScope()` at the top of the composable, then `Modifier.clickable { scope.launch { ... } }`. The scope is tied to the composable: leaving composition cancels the coroutine.
+- The entry: `ClipData.newPlainText("Version", BuildConfig.VERSION_NAME).toClipEntry()`. `ClipData` is the Android clipboard object (the label is for the system, it isn't pasted), `toClipEntry()` wraps it into the Compose `ClipEntry`.
+- Imports: `android.content.ClipData`, `LocalClipboard`, `toClipEntry`, `rememberCoroutineScope`, `kotlinx.coroutines.launch`; `AnnotatedString` and `LocalClipboardManager` removed.
+
+### Known issues / next steps
+- No feedback after copying on Android 12 and older (13+ shows a system popup); a Snackbar via `showMessage` if needed.
+- The gear is still only on the Queue tab, and the top row there is crowded; Shuffle/Repeat could become icons.
+- Subheadings "Theme"/"Mode" use `titleMedium`, larger than the section title (`titleSmall`).

@@ -237,7 +237,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `produceState(initial, key) { value = ... }` | Coroutine that produces state; returns `State`, read `.value`. |
 | `LocalContext.current` | Current `Context` inside a composable. |
 | `LocalUriHandler.current.openUri(url)` | Open a link in the browser (an `Intent` inside). |
-| `LocalClipboardManager.current.setText(AnnotatedString(x))` | Copy text. Deprecated: `LocalClipboard` (suspend `setClipEntry`) replaces it. |
+| `LocalClipboard.current` + `scope.launch { clipboard.setClipEntry(entry) }` | Copy to the clipboard. `setClipEntry` is `suspend` → called in a coroutine from `rememberCoroutineScope()`, not directly in `onClick`. Replaces deprecated `LocalClipboardManager.setText(AnnotatedString(x))`. |
+| `ClipData.newPlainText(label, text).toClipEntry()` | Android `ClipData` (label = for the system, not pasted) wrapped into Compose `ClipEntry` for `setClipEntry`. Android 13+ shows its own "Copied" popup. |
 | `CompositionLocal` `.current` | Read only in a composable body, not inside `onClick` (not composable): `val h = LocalUriHandler.current` at the top, `h.openUri(...)` in the lambda. |
 | `rememberLauncherForActivityResult(contract) { result -> }` | Launcher for system dialogs (permission, file save/open). `launcher.launch(...)`. Must be declared after everything its lambda uses. |
 | `rememberLazyListState()` | Scroll state of a `LazyColumn`. |
