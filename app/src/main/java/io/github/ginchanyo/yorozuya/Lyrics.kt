@@ -19,6 +19,9 @@ private val httpClient by lazy { OkHttpClient() }
 // Own parser: backupJson's settings are for the backup format, here only unknown keys matter
 private val lyricsJson = Json { ignoreUnknownKeys = true }
 
+// [mm:ss.xx] text -> groups: minutes, seconds, fraction, text
+private val LRC_LINE = Regex("""^\[(\d+):(\d+)\.(\d+)]\s*(.*)$""")
+
 // Response model for LRCLIB /api/get; default values prevent crashes if optional fields are omitted.
 @Serializable
 data class LrcLibResponse(
@@ -38,6 +41,12 @@ sealed interface LyricsResult {
     data class Found(val plain: String?, val synced: String?) : LyricsResult
     data class Error(val message: String) : LyricsResult
 }
+
+// Empty text means pause
+data class LyricLine(
+    val timeMs: Long,
+    val text: String
+)
 
 // In-memory lyrics cache by track id. object = singleton (like a static class in C#): created on first
 // access and lives as long as the app process, so it survives the Now screen leaving composition on tab switch.
@@ -102,6 +111,21 @@ suspend fun fetchLyrics(track: Track): LyricsResult {
             LyricsResult.Error(e.message ?: "Network error")
         } catch (e: SerializationException) {
             LyricsResult.Error(e.message ?: "Parse error")
+        }
+    }
+}
+
+// Line without tag ([ar: ...], trash) gets thrown away
+fun parseSyncedLyrics(synced: String): List<LyricLine> {
+    return synced.lines().mapNotNull { line ->
+        LRC_LINE.find(line)?.let { match ->
+            val (min, sec, frac, text) = match.destructured
+
+            // ".34" = centiseconds, ".345" = milliseconds: normalize both to 3 digits
+            val ms = frac.padEnd(3, '0').take(3).toLong()
+            val timestamp = min.toLong() * 60_000 + sec.toLong() * 1000 + ms
+
+            LyricLine(timeMs = timestamp, text = text.trim())
         }
     }
 }
