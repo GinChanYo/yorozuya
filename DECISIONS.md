@@ -104,6 +104,10 @@ Sections:
 
 **State on the screen, cache in an `object`.** Lyrics are needed by one screen, so `produceState` lives in `NowPlayingScreen`, not in `AppScaffold`. The screen leaves composition on every tab switch, so the cache is a file-level `object LyricsCache` (in memory, until the app restarts). `Error` is never cached — one lost connection would stick to the track; `NotFound` is cached — the database won't change in a minute (revisit with the override table in 0.4).
 
+**Lyrics replace the artwork, not share the screen with it.** Under a full-width cover only a few lines fit. Tapping the cover (or the lyrics button in the top row) swaps the square for the lyrics, which stretch from the top row down to the title/artist/album. Once lines are synced, a tap on a line seeks to it, so the lyrics button stays in the top row in both modes as the way back. The background will follow the artwork; a Settings option picks Palette color or blurred artwork, to try both.
+
+**Pure logic gets unit tests.** Parsing (`parseSyncedLyrics`) has no Android dependencies, so it is tested with JUnit in `src/test` on the JVM, without a device.
+
 ### Version name between releases
 
 `versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.2.0-dev"`; the tag `v0.1.0` was set at the end of 0.1). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
@@ -172,8 +176,11 @@ Not in any list:
 
 ## Version 0.3 — synchronized lyrics
 
-* ✅ LRCLIB search: raw text under the cover, in-memory cache (see "Lyrics: plain OkHttp, state on the Now screen")
-* Synced display on the "Now" tab (parse `[mm:ss.xx]`, highlight the current line)
+* ✅ LRCLIB search, in-memory cache (see "Lyrics: plain OkHttp, state on the Now screen")
+* ✅ Lyrics shown instead of the cover (tap or top-row button), "Now" layout after the concept art
+* ✅ Parse `[mm:ss.xx]` into `LyricLine(timeMs, text)`, unit-tested
+* Synced display on the "Now" tab: highlight the current line, tap a line to seek
+* Background from the artwork (Palette or blur, a Settings option)
 * Manual lyrics offset adjustment
 
 ## Version 0.4 — metadata fixing and online cover art

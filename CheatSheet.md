@@ -90,6 +90,12 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `x in coll` / `!in` | Membership test (`Contains`). |
 | `a to b` | Creates a `Pair(a, b)`. |
 | `(path, list) ->` | Destructuring in lambda params (tuple deconstruction). |
+| `val (a, b, c) = match.destructured` | Destructuring into locals (Python tuple unpacking): `val (min, sec, frac, text) = match.destructured`. |
+| `"""raw string"""` | No escapes: `\d` stays `\d` (C# `@"..."`, Python `r"..."`), line breaks are kept. |
+| `"""...""".trimIndent()` | Multi-line raw string without the common leading indentation, so it can be indented like the code. |
+| `` fun `name with spaces`() `` | Backticks allow any characters in a name; used for test names that read like sentences. |
+| `UPPER_SNAKE_CASE` | Convention for file-level constants: `private val LRC_LINE = Regex(...)`. |
+| Named argument = parameter name | `LyricLine(timestampMs = x)` when the field is `timeMs` → "No parameter with name". |
 | `Class::class.java` | Java `Class` object of a Kotlin class (`typeof`). |
 | `import a.b.*` | Wildcard import. |
 
@@ -150,6 +156,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `takeIf { cond }` | The value if `cond` is true, otherwise `null`. With `?.`: `s?.takeIf { it != "x" }`. |
 | `run { }` | Run block with object as `this`. |
 | `use { }` | Run block and close resource after (`using`). |
+| `text.lines()` | Split into lines; handles `\n` and `\r\n`. |
+| `Regex("...")`, `regex.find(s)` | Compile a regex (once, at file level) / first match as `MatchResult?`, `null` if none. Groups via `match.destructured` or `groupValues`. |
+| `s.padEnd(3, '0')`, `s.take(3)` | Pad on the right to length 3 / first 3 characters: `"34"` → `"340"`, `"3456"` → `"345"`. |
 | `500.milliseconds` | `kotlin.time.Duration` from a number. |
 
 ## 3. Coroutines (`kotlinx.coroutines`)
@@ -280,6 +289,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Alignment.Center`, `CenterVertically`, `CenterHorizontally`, `BottomCenter` | Alignment options. |
 | `Arrangement.SpaceBetween` | First at start, last at end, space between. |
 | `Arrangement.SpaceEvenly` | Equal gaps everywhere, including edges. |
+| `Arrangement.End` | All children pushed to the end (right in LTR), in code order. |
+| `Spacer(Modifier.weight(1f))` in a `Row` | Takes all free width: children before it go left, after it go right. |
+| Two `weight(1f)` children | The free space is split between them equally; `if (!showLyrics) Spacer(weight(1f))` keeps only one. |
 | `Dp`, `.dp` | Density-independent pixels: `16.dp`. |
 | `WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()` | Height of the system navigation/gesture bar as `Dp`. |
 
@@ -299,7 +311,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `size(48.dp)`, `width()`, `height()` | Fixed size. |
 | `aspectRatio(1f)` | Height = width × ratio (square). |
 | `padding(...)` | Space around content; order matters: `.padding().clickable()` leaves the padding outside the tap area, `.clickable().padding()` includes it. |
-| `weight(1f)` | Share leftover space in `Row`/`Column` (only in `RowScope`/`ColumnScope`). |
+| `weight(1f)` | Share leftover space in `Row`/`Column` (only in `RowScope`/`ColumnScope`). Not inside a nested `Box`: `@LayoutScopeMarker` hides the outer scope, so the child must be a direct child of the `Column`. |
 | `weight` + `verticalScroll` | On the same `Column` → crash (scrolling measures with infinite height, weight needs a finite one). Put a `Box(Modifier.weight(1f).verticalScroll(...))` inside instead: weight sets its height, scroll works within it. |
 | `heightIn(min = 48.dp)` | At least this tall, may grow (unlike `height`, which clips bigger content). Before `padding` = size of the whole element. |
 | `align(...)` | Position a child inside `Box` (only in `BoxScope`). |
@@ -465,6 +477,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `[plugins]` + `alias(libs.plugins.x)` | Gradle plugin from the catalog; `apply false` in the root file, applied in `app`. |
 | KSP, `ksp(libs.x)` | Kotlin Symbol Processing: generates code from annotations at build time (Room). |
 | `org.jetbrains.kotlin.plugin.serialization` | kotlinx.serialization compiler plugin; `version.ref = "kotlin"` (must match Kotlin, like `kotlin-compose`). |
+| Source sets `src/main`, `src/test`, `src/androidTest` | App code (APK) / unit tests on the JVM on the computer / instrumented tests on a device. `testImplementation` libraries (JUnit) are visible only in `src/test`. |
+| `./gradlew :app:testDebugUnitTest` | Run unit tests from the terminal; in the IDE — green triangle next to the class. |
+| `@Test`, `assertEquals(expected, actual)` | JUnit 4: a test function / check; expected first, or the failure message is misleading. `data class` equality allows comparing whole lists. |
 
 ## 13. Project code
 
@@ -493,12 +508,16 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite)` | "Now" tab: big cover, info, lyrics (`produceState` + `LyricsCache`, scrolling `Box` with `weight(1f)`), favorite button, slider, all controls. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite)` | "Now" tab: top row (lyrics toggle), cover or `LyricsView` (`showLyrics`, tap or button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
+| | `LyricsView(lyrics, modifier)` | Scrolling `Box` with the `when` over `LyricsResult`; caller passes `weight(1f)` and the click. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
 | | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
 | | `fetchLyrics(track): LyricsResult` | `suspend`, OkHttp GET on IO; no artist → `NotFound` without a request, album only if present, duration in seconds, `User-Agent` with `REPO_URL`. |
 | | `object LyricsCache { get(id), put(id, result) }` | In-memory cache by track id; `Error`/`Loading` are not stored. Main thread only. |
 | | `httpClient`, `lyricsJson`, `USER_AGENT` | Private file-level helpers. |
+| | `data class LyricLine(timeMs, text)` | One synced line; empty `text` = pause. |
+| | `parseSyncedLyrics(synced): List<LyricLine>` | `[mm:ss.xx] text` lines via `LRC_LINE` regex; untagged lines dropped, fraction padded to ms. |
+| `src/test/.../LyricsParserTest.kt` | `LyricsParserTest` | JUnit tests for `parseSyncedLyrics`. |
 | `Artwork.kt` | `rememberArtwork(uri, sizePx): ImageBitmap?` | Load embedded cover off the main thread. |
 | | `ArtworkThumb(uri, size, sizePx, modifier)` | Small rounded cover with "♪" fallback. |
 | `FolderPicker.kt` | `buildFolderList(tracks, includeSubfolders)` | `(path, count)` pairs for the Folders tab. |

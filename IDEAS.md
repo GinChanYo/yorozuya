@@ -13,3 +13,5 @@
 11. Implement Achievement system
 12. *Done in 0.2 (backup and restore of Favorites and playlists with their order, JSON file via the system file dialog) → DECISIONS.md*
 13. Listening statistics: hours listened, most played tracks/artists. Needs a new table and events from the service on every track change; the base for the achievement system (#11). Library statistics (already loaded data) go to Settings instead.
+14. Lyrics sync editor: own screen to create or fix timestamps of a song's lyrics (button in the "Now" top row in lyrics mode).
+15. "Fetch all" button on the "Now" tab: fetch cover art and lyrics online for the current track in one tap.

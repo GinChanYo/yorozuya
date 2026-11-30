@@ -1388,3 +1388,49 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - `NotFound` is cached until restart; revisit with the metadata override table (0.4).
 - Short texts ("Instrumental", "Lyrics not found") are left-aligned in a centered column.
 - Unrelated: `AcceptedResultBuilder(MediaSession)` constructor deprecated warning in `PlaybackService.kt:246`.
+
+---
+
+## 2026-11-30 — Lyrics replace the artwork, new "Now" layout, synced lyrics parser
+
+### Changed: lyrics are shown instead of the artwork
+- `var showLyrics by remember { mutableStateOf(false) }` in `NowPlayingScreen`. A `var` with `by` also needs the `setValue` import (the delegate's `getValue`/`setValue` are extension operators). Plain `remember`: the mode resets to the artwork on a tab switch.
+- `if (showLyrics) LyricsView(...) else Box(square artwork)`: one or the other, never both. Both the square and the lyrics have `.clickable { showLyrics = !showLyrics }`.
+- `LyricsView` is a direct child of the `Column` with `Modifier.weight(1f).fillMaxWidth()`: lyrics stretch from the top icon row down to the title. `weight` only exists in `ColumnScope`/`RowScope`; inside a `Box` lambda the outer `Column`'s scope is hidden (`@LayoutScopeMarker` is a DSL marker).
+- `Spacer(Modifier.weight(1f))` under the album only `if (!showLyrics)`: with two `weight(1f)` children the `Column` would split the space in half.
+- New `@Composable fun LyricsView(lyrics, modifier)`: `Box(modifier.verticalScroll(rememberScrollState()))` + the `when` over `LyricsResult`. A plain parameter can be smart-cast, so the `val l = lyrics` copy is gone.
+- Icon `ic_lyrics.xml` (Vector Asset). `contentDescription` follows the mode: "Show artwork" / "Show lyrics".
+
+### Changed: "Now" layout follows the concept art
+- Top row `Row(Arrangement.End)` with the `ic_lyrics` button; text options for lyrics mode go before it (TODO).
+- Row above the slider: ♡, `Spacer(Modifier.weight(1f))`, shuffle, repeat (moved from the bottom row together with their `showMessage`). `weight` in a `Row` pushes the buttons to the edges.
+- Bottom row: previous, play/pause, next with `SpaceEvenly`.
+- `PlayerSeekBar` unchanged (time labels stay under the slider).
+
+### Added: `parseSyncedLyrics` in `Lyrics.kt`
+- `data class LyricLine(timeMs: Long, text: String)`; empty `text` = instrumental pause.
+- `private val LRC_LINE = Regex("""^\[(\d+):(\d+)\.(\d+)]\s*(.*)$""")`: raw string (no `\\`), compiled once at file level. Groups: minutes, seconds, fraction, text.
+- `synced.lines().mapNotNull { line -> LRC_LINE.find(line)?.let { match -> ... } }`: lines that don't match return `null` and are dropped. `val (min, sec, frac, text) = match.destructured`.
+- Fraction: `frac.padEnd(3, '0').take(3).toLong()` — `.34` (centiseconds) → 340, `.345` → 345, `.3` → 300. Time = `min * 60_000 + sec * 1000 + ms`.
+- Not yet used by the screen.
+
+### Added: first unit tests, `src/test/.../LyricsParserTest.kt`
+- JUnit 4 (`testImplementation(libs.junit)` was already there). Six tests: plain line, line without text, metadata/untagged lines skipped, fraction normalization, several lines in order (raw string + `trimIndent()`), `\r\n` line endings.
+- Function names in backticks (`` fun `plain line is parsed`() ``); `assertEquals(expected, actual)`; `data class` equality lets whole lists be compared.
+- Run from the gutter in Android Studio or `./gradlew :app:testDebugUnitTest`. All six pass.
+
+### Bugs fixed during development
+- **Two separate `if`s** (`if (showLyrics) LyricsView` + `if (artwork != null) Image`): the artwork was drawn on top of the lyrics. Fixed with `if / else if / else`.
+- **`LyricsView` placed inside the artwork `Box`** with `Modifier.weight(1f)` → doesn't compile (no `weight` in `BoxScope`). Moved out as the other branch of `if (showLyrics)`.
+- **`.clickable()` without arguments**, **`IconButton` without content** → compile errors (required `onClick` / `content`).
+- **Old lyrics `Box` half-removed:** the empty `Box(weight(1f))` stayed and split the space with the new `Spacer`.
+- **`.padding()` with no arguments** compiles but is `0.dp`.
+- **Parser:** regex declared as `regex` but used as `LRC_LINE`; named argument `timestampMs =` for the field `timeMs`.
+- **Test file in `src/main`** (JUnit is not on the main classpath) and class named `ExampleUnitTest` (redeclaration next to the example test). Moved to `src/test`, renamed `LyricsParserTest`.
+
+### Known issues / next steps
+- Use the parser in `LyricsView`, highlight the current line, tap a line to seek (replaces the tap-to-artwork click).
+- Background from the artwork: Settings option, Palette vs blur.
+- Several timestamps on one LRC line aren't supported yet.
+- Text options row in lyrics mode (alignment, font, size, sync editor button).
+- Ripple covers the whole lyrics area on tap.

@@ -1,6 +1,7 @@
 # Yorozuya
 
 Android player in Kotlin + Compose. See DECISIONS.md — tech stack, decisions, version breakdown.
+Read Chat.md (local, gitignored) at the start of a session: chat decisions, proposals, where we stopped. Update it after every accepted decision.
 
 ## How to work with me
 
