@@ -2,6 +2,7 @@ package io.github.ginchanyo.yorozuya
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -42,18 +46,18 @@ fun NowPlayingScreen(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier
-){
+) {
     // Early return from a composable: draw the empty state and skip the rest.
     // After this "if", Kotlin smart-casts track to non-null Track, so track.title below needs no "?."
-    if (track == null){
-        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center){
+    if (track == null) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Nothing is playing")
         }
         return
     }
 
     val artwork = rememberArtwork(track.uri)
-
+    var showLyrics by remember { mutableStateOf(false) }
     // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
     // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
     val lyrics by produceState<LyricsResult>(
@@ -81,25 +85,49 @@ fun NowPlayingScreen(
             .fillMaxSize()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
-    ){
-        // Artwork placeholder: square box that keeps its shape on any screen width
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                // aspectRatio(1f) - height = width
-                .aspectRatio(1f)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ){
-            if (artwork != null){
-                Image(
-                    bitmap = artwork,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            // TODO: text options in lyrics mode
+            IconButton(
+                onClick = { showLyrics = !showLyrics }
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_lyrics),
+                    contentDescription = if (showLyrics) "Show artwork" else "Show lyrics"
                 )
-            } else {
-                Text("♪", style = MaterialTheme.typography.displayLarge)
+            }
+        }
+        if (showLyrics) {
+            // Lyrics replace the artwork: weight(1f) stretches them from the top row down to the track info.
+            // Direct child of Column - weight exists only in ColumnScope/RowScope, not inside a Box
+            LyricsView(
+                lyrics,
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clickable { showLyrics = !showLyrics }
+            )
+        } else {
+            // Artwork placeholder: square box that keeps its shape on any screen width
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // aspectRatio(1f) - height = width
+                    .aspectRatio(1f)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { showLyrics = !showLyrics },
+                contentAlignment = Alignment.Center
+            ) {
+                if (artwork != null) {
+                    Image(
+                        bitmap = artwork,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("♪", style = MaterialTheme.typography.displayLarge)
+                }
             }
         }
 
@@ -121,25 +149,16 @@ fun NowPlayingScreen(
             style = MaterialTheme.typography.bodyMedium
         )
 
-        // weight(1f) takes the space left between info and controls;
-        // verticalScroll scrolls the lyrics inside that fixed height (on the Column itself it would crash: infinite height vs weight)
-        Box(modifier = Modifier
-            .weight(1f)
-            .padding(vertical = 16.dp)
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-        ) {
-            when (val l = lyrics) {
-                LyricsResult.Loading -> Text("Loading lyrics...")
-                LyricsResult.NotFound -> Text("Lyrics not found")
-                LyricsResult.Instrumental -> Text("Instrumental")
-                is LyricsResult.Error -> Text("Error: ${l.message}")
-                is LyricsResult.Found -> Text(l.plain?.takeIf { it.isNotBlank() } ?: l.synced ?: "")
-            }
+        if (!showLyrics) {
+            // Takes the space left between info and controls, keeps the controls at the bottom
+            Spacer(modifier = Modifier.weight(1f))
         }
 
-        Row(modifier = Modifier.fillMaxWidth()){
-            IconButton(onClick = onToggleFavorite){
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onToggleFavorite) {
                 Icon(
                     painter = painterResource(
                         if (isFavorite) R.drawable.ic_favorite else R.drawable.ic_favorite_border
@@ -147,14 +166,7 @@ fun NowPlayingScreen(
                     contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites"
                 )
             }
-        }
-        PlayerSeekBar(player = player)
-        // SpaceEvenly - equal gaps between buttons and at both edges
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ){
+            Spacer(modifier = Modifier.weight(1f))
             // Buttons show icons, the message uses words - icon state alone is easy to misread
             IconButton(onClick = {
                 player.toggleShuffle()
@@ -164,20 +176,6 @@ fun NowPlayingScreen(
                     painterResource(if (player.shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle),
                     contentDescription = "Shuffle"
                 )
-            }
-            IconButton(onClick = { player.previous() }) {
-                Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = "Previous")
-            }
-            // Bigger main button: size on IconButton - touch area, size on Icon - the drawn picture
-            IconButton(onClick = { player.togglePlayPause() }, modifier = Modifier.size(64.dp)) {
-                Icon(
-                    painterResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                    contentDescription = if (player.isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(48.dp)
-                )
-            }
-            IconButton(onClick = { player.next() }) {
-                Icon(painterResource(R.drawable.ic_skip_next), contentDescription = "Next")
             }
             IconButton(onClick = {
                 player.cycleRepeat()
@@ -194,6 +192,42 @@ fun NowPlayingScreen(
                     contentDescription = "Repeat: ${repeatModeName(player.repeatMode)}"
                 )
             }
+        }
+        PlayerSeekBar(player = player)
+        // SpaceEvenly - equal gaps between buttons and at both edges
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { player.previous() }) {
+                Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = "Previous")
+            }
+            // Bigger main button: size on IconButton - touch area, size on Icon - the drawn picture
+            IconButton(onClick = { player.togglePlayPause() }, modifier = Modifier.size(64.dp)) {
+                Icon(
+                    painterResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                    contentDescription = if (player.isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(48.dp)
+                )
+            }
+            IconButton(onClick = { player.next() }) {
+                Icon(painterResource(R.drawable.ic_skip_next), contentDescription = "Next")
+            }
+        }
+    }
+}
+
+// Scrollable lyrics text; the caller decides size and padding via modifier
+@Composable
+fun LyricsView(lyrics: LyricsResult, modifier: Modifier = Modifier) {
+    Box(modifier.verticalScroll(rememberScrollState())) {
+        when (lyrics) {
+            LyricsResult.Loading -> Text("Loading lyrics...")
+            LyricsResult.NotFound -> Text("Lyrics not found")
+            LyricsResult.Instrumental -> Text("Instrumental")
+            is LyricsResult.Error -> Text("Error: ${lyrics.message}")
+            is LyricsResult.Found -> Text(lyrics.plain?.takeIf { it.isNotBlank() } ?: lyrics.synced ?: "")
         }
     }
 }
