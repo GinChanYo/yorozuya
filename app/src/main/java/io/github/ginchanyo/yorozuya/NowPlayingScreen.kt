@@ -111,10 +111,13 @@ fun NowPlayingScreen(
             LyricsView(
                 lyrics = lyrics,
                 positionMs = { player.position },
+                onSeek = { ms ->
+                    player.seekTo(ms)
+                    player.position = ms
+                },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clickable { showLyrics = !showLyrics }
             )
         } else {
             // Artwork placeholder: square box that keeps its shape on any screen width
@@ -227,11 +230,13 @@ fun NowPlayingScreen(
     }
 }
 
-// Scrollable lyrics text with highlight and synced lines; plain text as a backup if no synced was found; the caller decides size and padding via modifier
+// Scrollable lyrics text with highlight and synced lines; tap on the synced line moves playback to that position;
+// plain text as a backup if no synced was found; the caller decides size and padding via modifier
 @Composable
 fun LyricsView(
     lyrics: LyricsResult,
     positionMs: () -> Long,
+    onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     when (lyrics) {
@@ -282,7 +287,11 @@ fun LyricsView(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSeek(line.timeMs) }
+                                .padding(vertical = 4.dp)
                         )
                     }
                 }
