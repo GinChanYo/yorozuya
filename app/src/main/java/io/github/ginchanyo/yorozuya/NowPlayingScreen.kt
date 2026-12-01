@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -88,143 +89,163 @@ fun NowPlayingScreen(
         value = result
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            // TODO: text options in lyrics mode
-            IconButton(
-                onClick = { showLyrics = !showLyrics }
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_lyrics),
-                    contentDescription = if (showLyrics) "Show artwork" else "Show lyrics"
-                )
-            }
-        }
-        if (showLyrics) {
-            // Lyrics replace the artwork: weight(1f) stretches them from the top row down to the track info.
-            // Direct child of Column - weight exists only in ColumnScope/RowScope, not inside a Box
-            LyricsView(
-                lyrics = lyrics,
-                positionMs = { player.position },
-                onSeek = { ms ->
-                    player.seekTo(ms)
-                    player.position = ms
-                },
+    Box(modifier = modifier.fillMaxSize()) {
+        if (artwork != null) {
+            Image(
+                bitmap = artwork,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .matchParentSize()
+                    .blur(40.dp)
             )
-        } else {
-            // Artwork placeholder: square box that keeps its shape on any screen width
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // aspectRatio(1f) - height = width
-                    .aspectRatio(1f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { showLyrics = !showLyrics },
-                contentAlignment = Alignment.Center
-            ) {
-                if (artwork != null) {
-                    Image(
-                        bitmap = artwork,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+        }
+
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+        )
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        )
+        {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                // TODO: text options in lyrics mode
+                IconButton(
+                    onClick = { showLyrics = !showLyrics }
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_lyrics),
+                        contentDescription = if (showLyrics) "Show artwork" else "Show lyrics"
                     )
-                } else {
-                    Text("♪", style = MaterialTheme.typography.displayLarge)
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.headlineSmall,
-            maxLines = 2,
-            textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = track.artist ?: "Unknown Artist",
-            style = MaterialTheme.typography.bodyLarge
-        )
-        Text(
-            text = track.album ?: "",
-            style = MaterialTheme.typography.bodyMedium
-        )
-
-        if (!showLyrics) {
-            // Takes the space left between info and controls, keeps the controls at the bottom
-            Spacer(modifier = Modifier.weight(1f))
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    painter = painterResource(
-                        if (isFavorite) R.drawable.ic_favorite else R.drawable.ic_favorite_border
-                    ),
-                    contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites"
+            if (showLyrics) {
+                // Lyrics replace the artwork: weight(1f) stretches them from the top row down to the track info.
+                // Direct child of Column - weight exists only in ColumnScope/RowScope, not inside a Box
+                LyricsView(
+                    lyrics = lyrics,
+                    positionMs = { player.position },
+                    onSeek = { ms ->
+                        player.seekTo(ms)
+                        player.position = ms
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
+            } else {
+                // Artwork placeholder: square box that keeps its shape on any screen width
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // aspectRatio(1f) - height = width
+                        .aspectRatio(1f)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { showLyrics = !showLyrics },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (artwork != null) {
+                        Image(
+                            bitmap = artwork,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text("♪", style = MaterialTheme.typography.displayLarge)
+                    }
+                }
             }
-            Spacer(modifier = Modifier.weight(1f))
-            // Buttons show icons, the message uses words - icon state alone is easy to misread
-            IconButton(onClick = {
-                player.toggleShuffle()
-                showMessage(if (player.shuffleEnabled) "Shuffle: on" else "Shuffle: off")
-            }) {
-                Icon(
-                    painterResource(if (player.shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle),
-                    contentDescription = "Shuffle"
-                )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.artist ?: "Unknown Artist",
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = track.album ?: "",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            if (!showLyrics) {
+                // Takes the space left between info and controls, keeps the controls at the bottom
+                Spacer(modifier = Modifier.weight(1f))
             }
-            IconButton(onClick = {
-                player.cycleRepeat()
-                showMessage("Repeat: ${repeatModeName(player.repeatMode)}")
-            }) {
-                Icon(
-                    painterResource(
-                        when (player.repeatMode) {
-                            Player.REPEAT_MODE_ALL -> R.drawable.ic_repeat_on
-                            Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one_on
-                            else -> R.drawable.ic_repeat
-                        }
-                    ),
-                    contentDescription = "Repeat: ${repeatModeName(player.repeatMode)}"
-                )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        painter = painterResource(
+                            if (isFavorite) R.drawable.ic_favorite else R.drawable.ic_favorite_border
+                        ),
+                        contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites"
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                // Buttons show icons, the message uses words - icon state alone is easy to misread
+                IconButton(onClick = {
+                    player.toggleShuffle()
+                    showMessage(if (player.shuffleEnabled) "Shuffle: on" else "Shuffle: off")
+                }) {
+                    Icon(
+                        painterResource(if (player.shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle),
+                        contentDescription = "Shuffle"
+                    )
+                }
+                IconButton(onClick = {
+                    player.cycleRepeat()
+                    showMessage("Repeat: ${repeatModeName(player.repeatMode)}")
+                }) {
+                    Icon(
+                        painterResource(
+                            when (player.repeatMode) {
+                                Player.REPEAT_MODE_ALL -> R.drawable.ic_repeat_on
+                                Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one_on
+                                else -> R.drawable.ic_repeat
+                            }
+                        ),
+                        contentDescription = "Repeat: ${repeatModeName(player.repeatMode)}"
+                    )
+                }
             }
-        }
-        PlayerSeekBar(player = player)
-        // SpaceEvenly - equal gaps between buttons and at both edges
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { player.previous() }) {
-                Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = "Previous")
-            }
-            // Bigger main button: size on IconButton - touch area, size on Icon - the drawn picture
-            IconButton(onClick = { player.togglePlayPause() }, modifier = Modifier.size(64.dp)) {
-                Icon(
-                    painterResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                    contentDescription = if (player.isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(48.dp)
-                )
-            }
-            IconButton(onClick = { player.next() }) {
-                Icon(painterResource(R.drawable.ic_skip_next), contentDescription = "Next")
+            PlayerSeekBar(player = player)
+            // SpaceEvenly - equal gaps between buttons and at both edges
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { player.previous() }) {
+                    Icon(painterResource(R.drawable.ic_skip_previous), contentDescription = "Previous")
+                }
+                // Bigger main button: size on IconButton - touch area, size on Icon - the drawn picture
+                IconButton(onClick = { player.togglePlayPause() }, modifier = Modifier.size(64.dp)) {
+                    Icon(
+                        painterResource(if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = if (player.isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+                IconButton(onClick = { player.next() }) {
+                    Icon(painterResource(R.drawable.ic_skip_next), contentDescription = "Next")
+                }
             }
         }
     }
@@ -243,15 +264,19 @@ fun LyricsView(
         LyricsResult.Loading -> Box(modifier) {
             Text("Loading lyrics...")
         }
+
         LyricsResult.NotFound -> Box(modifier) {
             Text("Lyrics not found")
         }
+
         LyricsResult.Instrumental -> Box(modifier) {
             Text("Instrumental")
         }
+
         is LyricsResult.Error -> Box(modifier) {
             Text("Error: ${lyrics.message}")
         }
+
         is LyricsResult.Found -> {
             if (!lyrics.synced.isNullOrBlank()) {
                 val lines = remember(lyrics) { parseSyncedLyrics(lyrics.synced) }
