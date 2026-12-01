@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,9 +109,9 @@ fun NowPlayingScreen(
             // Lyrics replace the artwork: weight(1f) stretches them from the top row down to the track info.
             // Direct child of Column - weight exists only in ColumnScope/RowScope, not inside a Box
             LyricsView(
-                lyrics,
-                player.position,
-                Modifier
+                lyrics = lyrics,
+                positionMs = { player.position },
+                modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clickable { showLyrics = !showLyrics }
@@ -228,7 +231,7 @@ fun NowPlayingScreen(
 @Composable
 fun LyricsView(
     lyrics: LyricsResult,
-    positionMs: Long,
+    positionMs: () -> Long,
     modifier: Modifier = Modifier
 ) {
     when (lyrics) {
@@ -247,14 +250,25 @@ fun LyricsView(
         is LyricsResult.Found -> {
             if (!lyrics.synced.isNullOrBlank()) {
                 val lines = remember(lyrics) { parseSyncedLyrics(lyrics.synced) }
-                // Last line whose time has passed; -1 before the first line
-                val currentIndex = lines.indexOfLast { it.timeMs <= positionMs }
-                val listState = rememberLazyListState()
 
-                LaunchedEffect(currentIndex) {
+                // Last line whose time has passed; -1 before the first line
+                val currentIndex by remember(lines) {
+                    derivedStateOf {
+                        val pos = positionMs()
+                        lines.indexOfLast { it.timeMs <= pos }
+                    }
+                }
+
+                val listState = remember(lyrics) { LazyListState() }
+
+                LaunchedEffect(lyrics, currentIndex) {
                     if (currentIndex >= 0) {
-                        val height = listState.layoutInfo.viewportSize.height
-                        listState.animateScrollToItem(currentIndex, scrollOffset = -height / 3)
+                        val height = snapshotFlow { listState.layoutInfo.viewportSize.height }
+                            .first { it > 0 }
+                        listState.animateScrollToItem(
+                            index = currentIndex,
+                            scrollOffset = -height / 3
+                        )
                     }
                 }
 
