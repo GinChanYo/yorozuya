@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -21,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -30,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,6 +107,7 @@ fun NowPlayingScreen(
             // Direct child of Column - weight exists only in ColumnScope/RowScope, not inside a Box
             LyricsView(
                 lyrics,
+                player.position,
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -218,16 +224,59 @@ fun NowPlayingScreen(
     }
 }
 
-// Scrollable lyrics text; the caller decides size and padding via modifier
+// Scrollable lyrics text with highlight and synced lines; plain text as a backup if no synced was found; the caller decides size and padding via modifier
 @Composable
-fun LyricsView(lyrics: LyricsResult, modifier: Modifier = Modifier) {
-    Box(modifier.verticalScroll(rememberScrollState())) {
-        when (lyrics) {
-            LyricsResult.Loading -> Text("Loading lyrics...")
-            LyricsResult.NotFound -> Text("Lyrics not found")
-            LyricsResult.Instrumental -> Text("Instrumental")
-            is LyricsResult.Error -> Text("Error: ${lyrics.message}")
-            is LyricsResult.Found -> Text(lyrics.plain?.takeIf { it.isNotBlank() } ?: lyrics.synced ?: "")
+fun LyricsView(
+    lyrics: LyricsResult,
+    positionMs: Long,
+    modifier: Modifier = Modifier
+) {
+    when (lyrics) {
+        LyricsResult.Loading -> Box(modifier) {
+            Text("Loading lyrics...")
+        }
+        LyricsResult.NotFound -> Box(modifier) {
+            Text("Lyrics not found")
+        }
+        LyricsResult.Instrumental -> Box(modifier) {
+            Text("Instrumental")
+        }
+        is LyricsResult.Error -> Box(modifier) {
+            Text("Error: ${lyrics.message}")
+        }
+        is LyricsResult.Found -> {
+            if (!lyrics.synced.isNullOrBlank()) {
+                val lines = remember(lyrics) { parseSyncedLyrics(lyrics.synced) }
+                // Last line whose time has passed; -1 before the first line
+                val currentIndex = lines.indexOfLast { it.timeMs <= positionMs }
+                val listState = rememberLazyListState()
+
+                LaunchedEffect(currentIndex) {
+                    if (currentIndex >= 0) {
+                        val height = listState.layoutInfo.viewportSize.height
+                        listState.animateScrollToItem(currentIndex, scrollOffset = -height / 3)
+                    }
+                }
+
+                LazyColumn(state = listState, modifier = modifier) {
+                    itemsIndexed(lines) { index, line ->
+                        val isCurrent = index == currentIndex
+                        Text(
+                            text = line.text.ifBlank { "♪" },
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            } else {
+                Box(modifier = modifier.verticalScroll(rememberScrollState())) {
+                    Text(text = lyrics.plain ?: "")
+                }
+            }
         }
     }
 }
