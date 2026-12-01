@@ -1434,3 +1434,44 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - Several timestamps on one LRC line aren't supported yet.
 - Text options row in lyrics mode (alignment, font, size, sync editor button).
 - Ripple covers the whole lyrics area on tap.
+
+## 2026-12-01 — Synced lyrics on "Now": highlight, auto-scroll, tap to seek; background from the artwork
+
+### Changed: `LyricsView` shows synced lines
+- The `when` over `LyricsResult` is the top level now; each branch picks its own container. Short messages in a plain `Box(modifier)`, plain text in `Box(modifier.verticalScroll(...))`, synced lyrics in a `LazyColumn(modifier)`. A `LazyColumn` inside `verticalScroll` would crash (infinite height).
+- `val lines = remember(lyrics) { parseSyncedLyrics(lyrics.synced) }`: parsed once per result. `lyrics.synced` needs no `!!` — `isNullOrBlank()` has a contract that smart-casts it.
+- Empty line (instrumental pause) shown as `"♪"` via `ifBlank`.
+
+### Added: current line highlight and auto-scroll
+- Parameter `positionMs: () -> Long`, call site passes `{ player.position }`: the position is read inside `LyricsView`, so `NowPlayingScreen` doesn't recompose on every poll.
+- `val currentIndex by remember(lines) { derivedStateOf { lines.indexOfLast { it.timeMs <= positionMs() } } }`: `-1` before the first line; recomposition only when the line changes.
+- `itemsIndexed`: current line `primary` + `FontWeight.Bold`, others `onSurfaceVariant`.
+- `val listState = remember(lyrics) { LazyListState() }`; `LaunchedEffect(lyrics, currentIndex)` waits for `viewportSize.height > 0` (`snapshotFlow { }.first { }`) and calls `animateScrollToItem(currentIndex, -height / 3)` — the line sits at a third of the height.
+
+### Added: tap a line to seek
+- `onSeek: (Long) -> Unit`, the screen passes `{ ms -> player.seekTo(ms); player.position = ms }` (same as `SeekBar`: the highlight moves at once, also on pause).
+- Each line: `Modifier.fillMaxWidth().clickable { onSeek(line.timeMs) }.padding(vertical = 4.dp)` — padding after `clickable` is part of the tap area.
+- The whole-area `.clickable` that switched back to the artwork is gone; the `ic_lyrics` button is the way back.
+
+### Added: background from the artwork (Settings → Appearance)
+- `NowPlayingScreen` content wrapped in `Box(modifier.fillMaxSize())`: layers background → scrim → `Column` (padding moved to the `Column`, so the background reaches the edges). Layers use `matchParentSize()`.
+- Scrim: `Box(matchParentSize().background(colorScheme.surface.copy(alpha = 0.6f)))`, always drawn; keeps theme text readable in light and dark mode.
+- Blur: `Image(artwork, ContentScale.Crop, Modifier.matchParentSize().blur(40.dp))`.
+- Color: new dependency `androidx.palette:palette-ktx:1.0.0`; `rememberArtworkColor(artwork)` in `Artwork.kt` — `produceState` + `withContext(Dispatchers.Default)`, `Palette.from(artwork.asAndroidBitmap()).generate()`, `vibrantSwatch ?: dominantSwatch`, resets to `null` when there is no artwork. Gets the artwork only in Color mode (`takeIf`).
+- `enum class NowBackground(label) { NONE, COLOR, BLUR }` in `AppTheme.kt`; `ThemeSettings.nowBackground` (prefs key `nowBackground`, default `BLUR`) + `updateNowBackground()`; segmented row "Now playing background" in `AppearanceSettings`; `MainActivity` passes `themeSettings.nowBackground`. A `when` over the enum picks the layer (`NONE -> {}` required: `when` over an enum must be exhaustive).
+
+### Bugs fixed during development
+- **Two `animateScrollToItem` calls in a row** (top, then offset): `suspend` waits for each animation → the list jerked on every line. One call with `scrollOffset`.
+- **Review fixes:** `player.position` read in `NowPlayingScreen` recomposed the whole screen twice a second → position lambda + `derivedStateOf`. `rememberLazyListState()` without a key kept the old scroll when the next track came from `LyricsCache` (`Found → Found`, no `Loading` in between) → `remember(lyrics) { LazyListState() }`. Viewport height could be `0` on the first effect run → wait for it.
+- **Missing `}` of the new `Box`**: `LyricsView` became a local function → "Unresolved reference" before its declaration.
+- **Wrong auto-imports:** `android.graphics.Color` instead of Compose `Color` ("Too many arguments for constructor"), `android.media.Image` clashing with Compose `Image`.
+- **`if (useColorBackground && artworkColor)`**: no truthiness in Kotlin → `artworkColor != null`.
+- **Copy-paste in settings:** `AppTheme.entries.find` for `nowBackground` → type inferred as `Enum<*>`, error only in `MainActivity`; the segmented row still iterated `ThemeMode` (would compile after the first fix and show a second theme-mode switch). Missing `private set` added.
+
+### Known issues / next steps
+- Manual lyrics offset (last item of 0.3).
+- Auto-scroll pulls the list back while the user scrolls it by hand: pause it while `isScrollInProgress`.
+- Highlight can lag up to 500 ms (position poll); poll faster only while lyrics are shown, if noticeable.
+- Optional: `animateColorAsState` for a smooth color change between tracks.
+- Text options row in lyrics mode (alignment, font, size, sync editor button).
+- Several timestamps on one LRC line still unsupported.

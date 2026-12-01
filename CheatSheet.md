@@ -18,6 +18,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `?.` | Safe call: call only if not null, otherwise result is null. |
 | `?:` (Elvis) | Fallback if left side is null: `artist ?: "Unknown"`, `controller ?: return`. |
 | Smart cast | After `if (x == null) return`, compiler treats `x` as non-null. |
+| No truthiness | `if (color)` doesn't compile for a `Color?`: a condition must be `Boolean`, write `if (color != null)` (unlike C++/Python). |
+| Inferred common supertype | `x ?: y` with different types gets their common parent: `AppTheme? ?: NowBackground` → `Enum<*>`. The error shows up where the value is used, not on that line. |
 | No smart cast on `by` / `var` properties | The value could change between check and use: `when (val l = lyrics) { is Found -> l.plain }` copies it into a local first. |
 | `data class` | Class with auto `equals`/`hashCode`/`toString`/`copy` (like C# `record`). |
 | `class A : B()` | Inheritance; `()` calls base constructor. |
@@ -128,6 +130,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `singleOrNull()` | The only element, or `null` if the list has 0 **or several** (`SingleOrDefault` without the exception). |
 | `count { }`, `any { }` | Count matching / at least one matches. |
 | `firstOrNull { }` | First match or null (`FirstOrDefault`). |
+| `indexOfLast { }` | Index of the last match, `-1` if none (`FindLastIndex`). Current lyric line: `lines.indexOfLast { it.timeMs <= pos }`. |
 | `indexOf(x)`, `indexOfFirst { }` | Index or -1. |
 | `sortedBy`, `sortedByDescending` | Sorted copy (`OrderBy`). |
 | `take(n)`, `joinToString(sep)` | First n items / join to string. |
@@ -150,8 +153,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `"%d:%02d".format(a, b)` | printf-style formatting. |
 | `?.let { }` | Run block only if not null; value is `it`. |
 | `x?.let { v -> Composable(v) }` | Draw something only while `x` is not null (e.g. a dialog for `actionTrack`). |
-| `isNullOrBlank()` | On `String?`: `true` for `null`, `""` and whitespace only. |
+| `isNullOrBlank()` | On `String?`: `true` for `null`, `""` and whitespace only. Has a contract: after `!s.isNullOrBlank()` the compiler smart-casts `s` to `String` (like `[NotNullWhen(false)]`). |
 | `a ?: b ?: ""` | Chained Elvis: first non-null value. |
+| `s.ifBlank { "♪" }` | The string itself, or the lambda's value if it is blank. |
 | `trim()`, `isNotBlank()` | Strip surrounding whitespace / has a non-space character. |
 | `takeIf { cond }` | The value if `cond` is true, otherwise `null`. With `?.`: `s?.takeIf { it != "x" }`. |
 | `run { }` | Run block with object as `this`. |
@@ -171,6 +175,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `job.cancel()` | Cancel a coroutine (e.g. one waiting in `showSnackbar` → the bubble disappears). No effect if it already finished. |
 | `withContext(Dispatchers.IO) { }` | Run block on the I/O thread pool, then continue where we were; returns the block's last value: `val text = withContext(IO) { read() }` (`await Task.Run`). |
 | `Dispatchers.IO` | Thread pool for disk/network waiting. |
+| `Dispatchers.Default` | Thread pool sized by CPU cores, for computation (Palette walking pixels, parsing big data). |
 | `suspend fun` | Function that can pause a coroutine; callable only from a coroutine (`async Task`). |
 | `Flow<T>` | Stream of values over time (`IAsyncEnumerable`/`IObservable`); Room emits a new value on every table change. |
 | `flowOf(x)` | `Flow` that emits one fixed value (e.g. `flowOf(emptyList())` as a "nothing" branch). |
@@ -250,6 +255,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `@Stable` | Promise to Compose that changes are reported through state. |
 | `LaunchedEffect(keys) { }` | Run a coroutine when entering composition / when keys change; cancelled on leave. `Unit` key = once. |
 | `snapshotFlow { state.x }` | Turn Compose state reads into a `Flow`: the block re-runs and emits when the state it read changes. |
+| `snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }` | Wait until the list is measured before using its size (it is `0` on the first effect run). |
+| `val x by remember(k) { derivedStateOf { f(state) } }` | Computed state: re-evaluated on every change of `state`, but reports a change only when the **result** changes. Current lyric line from the position: recompose on line change, not every 500 ms. |
+| Deferred state read `value: () -> Long` | Pass a lambda (`{ player.position }`) instead of the value: the state is read inside the child, so only the child recomposes, not the caller. Same as passing the whole `player` to `PlayerSeekBar`. |
 | `rememberCoroutineScope()` | Scope for starting coroutines yourself, e.g. from `onClick`; cancelled when the composable leaves. |
 | `flow.collectAsState(initial)` | `Flow` → Compose `State`; recomposes on each new value. Wrap the flow in `remember { }` so it isn't recreated. |
 | `DisposableEffect(key) { ... onDispose { } }` | Effect with cleanup when leaving composition. |
@@ -276,10 +284,13 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Column { }` | Children vertically. `horizontalAlignment`, `verticalArrangement`. |
 | `Modifier.verticalScroll(rememberScrollState())` | Makes a plain `Column` scroll (all children built at once); for a few items instead of `LazyColumn`. |
 | `Row { }` | Children horizontally. `verticalAlignment`, `horizontalArrangement`. |
-| `Box { }` | Children stacked on top of each other. `contentAlignment`. |
+| `Box { }` | Children stacked on top of each other, in declaration order (first = bottom layer). `contentAlignment`. |
+| `Modifier.matchParentSize()` | `BoxScope` only: take the `Box` size without affecting it (background layers; the content decides the size). `fillMaxSize()` would size the `Box` itself. |
 | `Spacer(Modifier...)` | Empty gap. |
 | `LazyColumn(state, contentPadding) { items(list) { } }` | Scrollable list that only builds visible rows (RecyclerView). |
 | `items(list) { item -> }` | One row per list element inside `LazyColumn`. |
+| `itemsIndexed(list) { index, item -> }` | Same with the index (e.g. highlight `index == currentIndex`). `import androidx.compose.foundation.lazy.itemsIndexed`. |
+| `LazyColumn` inside `verticalScroll` | Crash: the outer scroll measures with infinite height. Each `when` branch picks its own container instead. |
 | `LazyListState` | `layoutInfo.visibleItemsInfo` (index, size), `viewportStartOffset/EndOffset`, `animateScrollToItem(i, offset)` (suspend, animated). |
 | `listState.requestScrollToItem(i, offset)` | Not suspend: "start from item `i` on next measure". Works while the list isn't shown, with no animation. |
 | `layoutInfo.totalItemsCount` | `0` until the list has been measured with items (a fresh `LazyListState` has no layout). |
@@ -320,6 +331,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `background(color)` | Fill background. |
 | `clip(shape)` | Cut content to a shape. |
 | `RoundedCornerShape(4.dp)` | Rounded rectangle shape. |
+| `blur(40.dp)` | Blur the element (GPU `RenderEffect`, API 31+; we have minSdk 33). `import androidx.compose.ui.draw.blur`. |
 | `alpha(0.5f)` | Opacity of the whole element, `0f`–`1f` (WPF `Opacity`). `import androidx.compose.ui.draw.alpha`. `f` = `Float`; `0.5` alone is a `Double`. |
 
 ## 8. Compose UI elements
@@ -336,7 +348,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Icon(painter, contentDescription, tint)` | Small tinted icon (Material 3); `contentDescription` has no default, must be passed (`null` = decorative); color comes from the surrounding component unless `tint` is set, so the XML `android:tint` doesn't matter. `contentDescription` = what TalkBack reads. |
 | `painterResource(R.drawable.x)` | Load a drawable resource (e.g. vector XML) as a `Painter`. |
 | `ContentScale.Crop` | Fill the box, trim overflow, keep proportions. |
-| `ImageBitmap`, `Bitmap.asImageBitmap()` | Compose bitmap type / conversion from Android `Bitmap`. |
+| `ImageBitmap`, `Bitmap.asImageBitmap()` | Compose bitmap type / conversion from Android `Bitmap`. `imageBitmap.asAndroidBitmap()` — the other way, no copy. |
+| `Color(argbInt)`, `color.copy(alpha = 0.6f)` | Compose color from an ARGB `Int` / same color with another opacity (scrim). Import `androidx.compose.ui.graphics.Color`, **not** `android.graphics.Color` (no such constructor → "Too many arguments"). In Compose code pick the `androidx.compose.*` import. |
 
 ## 9. Material 3
 
@@ -347,7 +360,13 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `MaterialTheme.typography.displayLarge/headlineMedium/headlineSmall/bodyLarge/bodyMedium/bodySmall/labelSmall` | Text styles. |
 | `Typography()` | Material 3 default text styles (15 roles: display/headline/title/body/label × Large/Medium/Small); `Typography(titleLarge = ...)` overrides chosen ones. |
 | `dynamicDarkColorScheme(context)` / `dynamicLightColorScheme` | Color scheme from the wallpaper (Android 12+). |
-| `rememberDynamicColorScheme(seedColor, isDark, isAmoled)` | MaterialKolor: full scheme from one seed color. |
+| `rememberDynamicColorScheme(seedColor, isDark, isAmoled)` | MaterialKolor: full scheme from one seed color. (Its `ImageBitmap.themeColor()` is deprecated in 6.0 — we use Palette.) |
+
+### Palette (`androidx.palette:palette-ktx`)
+| Name | Meaning |
+|---|---|
+| `Palette.from(bitmap).generate()` | Group the image's colors into swatches. Synchronous CPU work → `withContext(Dispatchers.Default)`. Takes an Android `Bitmap`. |
+| `vibrantSwatch`, `dominantSwatch`, `mutedSwatch` | Brightest saturated / most common / subdued color, each `Swatch?` (dark or grey covers may have no vibrant). `swatch.rgb` = ARGB `Int`. |
 | `YorozuyaTheme(theme, mode, amoled) { }` | Our theme (`ui/theme`): wallpaper colors or a MaterialKolor seed scheme, light/dark/system, optional pure black; `typography = Typography` from `Type.kt`. |
 | `Scaffold(bottomBar = { }, snackbarHost = { }) { innerPadding -> }` | Screen skeleton with slots; `innerPadding` = space bars take. |
 | `SnackbarHostState` | Holds the shown message: `showSnackbar(text, duration)` (suspend), `currentSnackbarData?.dismiss()`. |
@@ -508,8 +527,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite)` | "Now" tab: top row (lyrics toggle), cover or `LyricsView` (`showLyrics`, tap or button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
-| | `LyricsView(lyrics, modifier)` | Scrolling `Box` with the `when` over `LyricsResult`; caller passes `weight(1f)` and the click. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (lyrics toggle), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
+| | `LyricsView(lyrics, positionMs: () -> Long, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs)`. Plain: scrolling `Box`. Other states: a short message. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
 | | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
 | | `fetchLyrics(track): LyricsResult` | `suspend`, OkHttp GET on IO; no artist → `NotFound` without a request, album only if present, duration in seconds, `User-Agent` with `REPO_URL`. |
@@ -520,6 +539,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `src/test/.../LyricsParserTest.kt` | `LyricsParserTest` | JUnit tests for `parseSyncedLyrics`. |
 | `Artwork.kt` | `rememberArtwork(uri, sizePx): ImageBitmap?` | Load embedded cover off the main thread. |
 | | `ArtworkThumb(uri, size, sizePx, modifier)` | Small rounded cover with "♪" fallback. |
+| | `rememberArtworkColor(artwork?): Color?` | Palette on `Dispatchers.Default`: `vibrantSwatch ?: dominantSwatch`; `null` while computing / without artwork. |
 | `FolderPicker.kt` | `buildFolderList(tracks, includeSubfolders)` | `(path, count)` pairs for the Folders tab. |
 | | `FoldersScreen(allTracks, library)` | "Folders" tab: subfolders checkbox + folder checkbox list. |
 | `LibraryFilter.kt` | `class LibraryFilter(prefs)` | Folder filter state: `selectedPaths`, `includeSubfolders` (both `private set`). |
@@ -557,11 +577,11 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `Track.toRef()`, `buildBackup(favoriteDao, playlistDao, tracksById)` | Database → `BackupFile`; ids missing from the library are skipped. |
 | | `TrackMatcher(library).find(ref)` | Backup entry → current `Track?`: folder + name, then name alone, then tags (unique match only). |
 | | `restoreBackup(backup, favoriteDao, playlistDao, library): RestoreResult(matched, missing, playlists)` | Merge a backup in: favorites on top, same-named playlists extended at the end. |
-| `ui/theme/AppTheme.kt` | `enum AppTheme(label, seed?)`, `enum ThemeMode(label)` | Palettes (Wallpaper, Silver, Crimson, Forest) and light/dark/system. |
-| `ui/theme/ThemeSettings.kt` | `ThemeSettings(prefs)`: `theme`, `mode`, `amoled`, `updateTheme()`, `updateMode()`, `toggleAmoled()`; `rememberThemeSettings()` | Theme choice saved in prefs `theme`. |
-| `ui/theme/AppearanceSettings.kt` | `AppearanceSettings(settings)` | Theme/mode/AMOLED picker; content of Settings → Appearance. |
+| `ui/theme/AppTheme.kt` | `enum AppTheme(label, seed?)`, `enum ThemeMode(label)`, `enum NowBackground(label)` | Palettes (Wallpaper, Silver, Crimson, Forest), light/dark/system, Now tab background (None/Color/Blur). |
+| `ui/theme/ThemeSettings.kt` | `ThemeSettings(prefs)`: `theme`, `mode`, `amoled`, `nowBackground`, `updateTheme()`, `updateMode()`, `toggleAmoled()`, `updateNowBackground()`; `rememberThemeSettings()` | Theme choice saved in prefs `theme`. |
+| `ui/theme/AppearanceSettings.kt` | `AppearanceSettings(settings)` | Theme/mode/Now background/AMOLED picker; content of Settings → Appearance. |
 | `ui/theme/Type.kt` | `SpaceGroteskFamily`, `BogleFamily`, `JetBrainsMonoFamily`, `Typography` | Fonts: Bogle for display/headline, Space Grotesk for the rest, JetBrains Mono for time labels. |
 | Prefs `playback_state` | `queue`, `index`, `position`, `shuffle`, `repeat`, `original` (ids before shuffle, empty when off) | Written by `PlaybackService`. |
 | Prefs `library` | `paths` (string set), `subfolders` (bool) | Folder filter, read/written by `LibraryFilter`. |
-| Prefs `theme` | `theme`, `mode` (enum names), `amoled` (bool) | Written by `ThemeSettings`. |
+| Prefs `theme` | `theme`, `mode`, `nowBackground` (enum names), `amoled` (bool) | Written by `ThemeSettings`. |
 | Prefs `ui_state` | `active_source` (`QueueSource.toPrefString()`) | Written by `PlayerState`. |

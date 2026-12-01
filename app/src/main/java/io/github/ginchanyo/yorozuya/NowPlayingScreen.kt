@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import io.github.ginchanyo.yorozuya.ui.theme.NowBackground
 
 // "Now" tab: big artwork, title/artist/album, seek bar and all playback controls.
 // track is nullable - before anything was played there is no current track
@@ -54,6 +55,7 @@ fun NowPlayingScreen(
     showMessage: (String) -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
+    background: NowBackground,
     modifier: Modifier = Modifier
 ) {
     // Early return from a composable: draw the empty state and skip the rest.
@@ -66,6 +68,8 @@ fun NowPlayingScreen(
     }
 
     val artwork = rememberArtwork(track.uri)
+    // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
+    val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR })
     var showLyrics by remember { mutableStateOf(false) }
     // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
     // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
@@ -89,18 +93,31 @@ fun NowPlayingScreen(
         value = result
     }
 
+    // Box children are drawn in declaration order, each on top of the previous one:
+    // background (artwork color or blurred artwork) -> scrim -> screen content.
+    // matchParentSize - layers take the Box size without affecting it, the Column decides how big the Box is
     Box(modifier = modifier.fillMaxSize()) {
-        if (artwork != null) {
-            Image(
-                bitmap = artwork,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .blur(40.dp)
-            )
+        // when over an enum must cover every entry (NONE -> {} included): a new entry won't compile until handled.
+        // Smart cast: after "!= null" artworkColor/artwork are non-null inside their branch
+        when (background) {
+            NowBackground.COLOR -> if (artworkColor != null) {
+                Box(Modifier.matchParentSize().background(artworkColor))
+            }
+            NowBackground.BLUR -> if (artwork != null) {
+                Image(
+                    bitmap = artwork,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(40.dp)
+                )
+            }
+            NowBackground.NONE -> {}
         }
 
+        // Scrim: semi-transparent theme surface keeps theme text colors readable on any artwork,
+        // darkens in dark mode, lightens in light mode. Drawn always - without artwork it's just the usual background
         Box(
             modifier = Modifier
                 .matchParentSize()

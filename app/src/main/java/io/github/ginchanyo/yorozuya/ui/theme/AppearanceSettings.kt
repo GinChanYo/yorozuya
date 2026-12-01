@@ -24,7 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 
-// Content of the "Appearance" section on the Settings screen: color theme, light/dark mode, AMOLED black.
+// Content of the "Appearance" section on the Settings screen: color theme, light/dark mode,
+// Now tab background, AMOLED black.
 // No outer title or vertical padding - SettingsSection provides them; horizontal padding matches the section title
 @Composable
 fun AppearanceSettings(settings: ThemeSettings) {
@@ -64,6 +65,19 @@ fun AppearanceSettings(settings: ThemeSettings) {
                     // itemShape rounds only the outer corners of the first and last button
                     shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size)
                 ) { Text(mode.label) }
+            }
+        }
+
+        Text("Now playing background", style = MaterialTheme.typography.titleMedium)
+        // Same segmented row as Mode, over NowBackground entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            NowBackground.entries.forEachIndexed { index, nowBackground ->
+                SegmentedButton(
+                    selected = settings.nowBackground == nowBackground,
+                    onClick = { settings.updateNowBackground(nowBackground) },
+                    // itemShape rounds only the outer corners of the first and last button
+                    shape = SegmentedButtonDefaults.itemShape(index, NowBackground.entries.size)
+                ) { Text(nowBackground.label) }
             }
         }
 

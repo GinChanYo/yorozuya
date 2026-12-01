@@ -16,11 +16,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -76,4 +79,23 @@ fun ArtworkThumb(uri: Uri, size: Dp, sizePx: Int, modifier: Modifier = Modifier)
             Text("♪")
         }
     }
+}
+
+// Background color picked from the artwork: vibrant swatch if the image has one, dominant otherwise.
+// null while computing or when there is no artwork. Key artwork - new cover, new color
+@Composable
+fun rememberArtworkColor(artwork: ImageBitmap?): Color? {
+    return produceState<Color?>(initialValue = null, artwork) {
+        if (artwork == null) {
+            // The state keeps the previous track's color on key change - reset it explicitly
+            value = null
+            return@produceState
+        }
+        // Palette walks the pixels - CPU work, so Default (thread pool sized by cores), not IO
+        value = withContext(Dispatchers.Default) {
+            val palette = Palette.from(artwork.asAndroidBitmap()).generate()
+            val swatch = palette.vibrantSwatch ?: palette.dominantSwatch
+            swatch?.let { Color(it.rgb) }
+        }
+    }.value
 }

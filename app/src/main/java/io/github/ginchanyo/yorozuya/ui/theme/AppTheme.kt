@@ -15,3 +15,8 @@ enum class AppTheme(val label: String, val seed: Color?) {
 enum class ThemeMode(val label: String) {
     SYSTEM("System"), LIGHT("Light"), DARK("Dark")
 }
+
+// Background of the Now tab: theme surface only, a color picked from the artwork (Palette), or the blurred artwork
+enum class NowBackground(val label: String) {
+    NONE("None"), COLOR("Color"), BLUR("Blur")
+}

@@ -34,16 +34,25 @@ class ThemeSettings(private val prefs: SharedPreferences) {
     var amoled by mutableStateOf(prefs.getBoolean("amoled", false))
         private set
 
+    var nowBackground by mutableStateOf(
+        prefs.getString("nowBackground", null)
+            ?.let { name -> NowBackground.entries.find { it.name == name } }
+            ?: NowBackground.BLUR
+    )
+        private set
+
     fun updateTheme(value: AppTheme) { theme = value; save() }
     fun updateMode(value: ThemeMode) { mode = value; save() }
     fun toggleAmoled() { amoled = !amoled; save() }
+    fun updateNowBackground(value: NowBackground) { nowBackground = value; save() }
 
-    // All three values are written together; apply() saves in the background (commit() would block)
+    // All four values are written together; apply() saves in the background (commit() would block)
     private fun save() {
         prefs.edit()
             .putString("theme", theme.name)
             .putString("mode", mode.name)
             .putBoolean("amoled", amoled)
+            .putString("nowBackground", nowBackground.name)
             .apply()
     }
 }

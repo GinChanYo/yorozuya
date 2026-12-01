@@ -406,6 +406,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     track = currentTrack,
                     showMessage = showMessage,
                     isFavorite = isCurrentFavorite,
+                    background = themeSettings.nowBackground,
                     onToggleFavorite = {currentTrack?.let {toggleFavorite(it.id)}}
                 )
                 Tab.PLAYLISTS -> when (val target = openedList) {
