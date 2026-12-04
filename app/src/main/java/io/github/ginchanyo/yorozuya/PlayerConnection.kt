@@ -42,6 +42,7 @@ class PlayerState (private val prefs: SharedPreferences){
     var position by mutableStateOf(0L)
     var duration by mutableStateOf(0L)
 
+    var fastPolling by mutableStateOf(false)
     // Value is loaded from prefs on object creation, and saved in playQueue
     var activeSource: QueueSource? by mutableStateOf(queueSourceFromPrefString(prefs.getString(KEY_ACTIVE_SOURCE, null)))
 
@@ -155,10 +156,11 @@ fun rememberPlayerState(): PlayerState{
     val context = LocalContext.current
     val state = remember { PlayerState(context.getSharedPreferences("ui_state", Context.MODE_PRIVATE)) }
 
-    // Player has no "position changed" callback (it would fire constantly), so position is polled twice a second.
+    // Player has no "position changed" callback (it would fire constantly), so position is polled every 500 ms, or every 100 ms while a screen sets fastPolling (lyrics shown).
     // Keys: restart when controller connects and on play/pause, so the value is fresh right after the change.
     // The loop ends by itself when the effect is cancelled (key change or screen leaves composition).
-    LaunchedEffect(state.controller, state.isPlaying) {
+    // fastPolling set by screens that need a precise position (lyrics, editor): poll every 100 ms instead of 500
+    LaunchedEffect(state.controller, state.isPlaying, state.fastPolling) {
         val mc = state.controller ?: return@LaunchedEffect
         while (true){
             state.position = mc.currentPosition
@@ -166,7 +168,8 @@ fun rememberPlayerState(): PlayerState{
             state.duration = mc.duration.coerceAtLeast(0L)
             // delay - suspends this coroutine only, the main thread keeps drawing (like await Task.Delay in C#).
             // 500.milliseconds - extension property turning Int into kotlin.time.Duration; clearer than bare 500
-            delay(500.milliseconds)
+            // if is an expression, picks the interval
+            delay(if (state.fastPolling) 100.milliseconds else 500.milliseconds)
         }
     }
     // DisposableEffect - is like a brother of LaunchedEffect, but with cleaning.

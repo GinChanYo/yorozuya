@@ -262,7 +262,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Deferred state read `value: () -> Long` | Pass a lambda (`{ player.position }`) instead of the value: the state is read inside the child, so only the child recomposes, not the caller. Same as passing the whole `player` to `PlayerSeekBar`. |
 | `rememberCoroutineScope()` | Scope for starting coroutines yourself, e.g. from `onClick`; cancelled when the composable leaves. |
 | `flow.collectAsState(initial)` | `Flow` → Compose `State`; recomposes on each new value. Wrap the flow in `remember { }` so it isn't recreated. |
-| `DisposableEffect(key) { ... onDispose { } }` | Effect with cleanup when leaving composition. |
+| `DisposableEffect(key) { ... onDispose { } }` | Effect with cleanup when leaving composition. On a key change: old `onDispose` first, then the body again. `onDispose { }` must be the last expression. Use it instead of `LaunchedEffect` when something must be undone on exit: `DisposableEffect(showLyrics) { player.fastPolling = showLyrics; onDispose { player.fastPolling = false } }`. |
 | `produceState(initial, key) { value = ... }` | Coroutine that produces state; returns `State`, read `.value` (or `val x by produceState<T>(...)`). The key restarts only the coroutine, **the state keeps the previous value**: reset it (`value = Loading`) at the start, or the old track's data stays on screen. |
 | `LocalContext.current` | Current `Context` inside a composable. |
 | `LocalUriHandler.current.openUri(url)` | Open a link in the browser (an `Intent` inside). |
@@ -531,7 +531,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (offset `−`/value/`+` in lyrics mode, lyrics toggle), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (offset `−`/value/`+` in lyrics mode, lyrics toggle), `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
 | | `LyricsView(lyrics, positionMs: () -> Long, offsetMs, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast` over `timeMs + offsetMs`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs + offsetMs)`. Plain: scrolling `Box`. Other states: a short message. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
 | | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
@@ -550,14 +550,14 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `togglePath(path)`, `toggleSubfolders()` | Change the filter and save to prefs immediately. |
 | | `filter(tracks)` | Apply the filter to a track list. |
 | | `rememberLibraryFilter()` | Create once, keep across recompositions. |
-| `PlayerConnection.kt` | `class PlayerState(prefs)` | UI-side playback state: `controller`, `currentTrackId`, `isPlaying`, `shuffleEnabled`, `repeatMode`, `position`, `duration`, `queueIds` (real queue order), `activeSource` (loaded from / saved to prefs `ui_state`). |
+| `PlayerConnection.kt` | `class PlayerState(prefs)` | UI-side playback state: `controller`, `currentTrackId`, `isPlaying`, `shuffleEnabled`, `repeatMode`, `position`, `duration`, `queueIds` (real queue order), `activeSource` (loaded from / saved to prefs `ui_state`), `fastPolling` (set by a screen that needs a precise position). |
 | | `syncFrom(p)` | Copy current state after connecting. |
 | | `playQueue(tracks, startIndex, source)` | Replace queue, play, remember and save `activeSource`. |
 | | `forgetSource(source)` | If it's the active one: `activeSource = null` and its key removed (deleted playlist). |
 | | `playOrToggle(track, queue, source)` | List tap: same track + same source → pause/resume; same source → seek inside the queue; otherwise play the list from it. |
 | | `moveInQueue(oldOrder, from, to)` | Mirror a playlist drag onto the live queue, only if the queue is exactly that playlist. |
 | | `togglePlayPause()`, `next()`, `previous()`, `seekTo(ms)`, `toggleShuffle()`, `cycleRepeat()` | Controls. |
-| | `rememberPlayerState()` | Connect to service, listen, poll position every 500 ms. |
+| | `rememberPlayerState()` | Connect to service, listen, poll position every 500 ms, or 100 ms while `fastPolling`. |
 | | `repeatModeName(mode)` | `"Off"` / `"All"` / `"One"` for button text and messages. |
 | | `readQueueIds(p)` | Queue → list of MediaStore ids. |
 | `PlaybackService.kt` | `PlaybackService : MediaSessionService` | Owns `ExoPlayer` and `MediaSession`, notification, "Close" button. |

@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,14 @@ fun NowPlayingScreen(
     // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
     val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR })
     var showLyrics by remember { mutableStateOf(false) }
+    // Poll the position faster while lyrics are shown, so the highlight doesn't lag behind.
+    // DisposableEffect, not LaunchedEffect: onDispose resets the flag when the screen leaves composition
+    // (tab switch), otherwise fast polling would stay on forever
+    DisposableEffect(showLyrics) {
+        player.fastPolling = showLyrics
+        onDispose { player.fastPolling = false }
+    }
+
     // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
     // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
     val lyrics by produceState<LyricsResult>(

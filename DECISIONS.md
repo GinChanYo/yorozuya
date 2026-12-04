@@ -112,6 +112,8 @@ Sections:
 
 **Manual offset is saved per track, in Room.** Fine-tuning a sync takes effort, so it must survive restarts: table `lyrics_offsets(trackId, offsetMs)`, keyed like favorites, no row = 0 (setting 0 deletes the row). The database is the only source of truth — `AppScaffold` observes the current track's offset as a `Flow` and passes value + callback to the screen, the same pattern as favorites. `offsetMs > 0` = lyrics appear later; highlight and tap-to-seek both use `timeMs + offsetMs`. Controls (`−` / value / `+`, 100 ms) sit in the top row in lyrics mode. Not in the backup yet.
 
+**Built-in lyrics editor, not only an offset.** A single offset can't fix lyrics whose lines drift apart, are missing or are wrong, so the app gets a full editor (concept: `conceptArt/LyricsEditor.png`). A screen over the tabs, opened from the "Now" top row in lyrics mode, with ✕ / ✓ and two tabs. **Plain:** the whole text in one editable field — paste found lyrics, edit, Enter separates song lines; search, select all and paste at the bottom. **Synced:** one card per line (stopwatch + time, text, ▶ to play from it) and player controls at the bottom; while the song plays, a tap on a line's stopwatch stamps it with the current position. The tap-to-stamp workflow is borrowed from a lyrics app used before; the README credits the inspirations. The offset stays as the quick fix for lyrics that are only shifted as a whole. Model, storage and details: in progress.
+
 **Pure logic gets unit tests.** Parsing (`parseSyncedLyrics`) has no Android dependencies, so it is tested with JUnit in `src/test` on the JVM, without a device.
 
 ### Version name between releases
@@ -188,6 +190,7 @@ Not in any list:
 * ✅ Synced display on the "Now" tab: highlight the current line, auto-scroll, tap a line to seek
 * ✅ Background from the artwork: None / Color (Palette) / Blur, in Settings → Appearance
 * ✅ Manual lyrics offset adjustment, saved per track (see "Manual offset is saved per track, in Room")
+* Lyrics editor: Plain + Synced tabs, tap-to-stamp, edited lyrics saved locally (see "Built-in lyrics editor, not only an offset")
 
 ## Version 0.4 — metadata fixing and online cover art
 

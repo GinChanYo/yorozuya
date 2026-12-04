@@ -1503,8 +1503,16 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - **`onOffsetChange = onLyricsOffsetChange ?: 0L`**: Elvis on a non-null function → common type `Any`, type mismatch.
 - **`val id`** at `AppScaffold` level shadowed the `id` parameters of lambdas below → renamed `currentTrackId`.
 
+### Changed: adaptive position poll
+- `PlayerState.fastPolling` (`mutableStateOf(false)`): a screen that needs a precise position asks for faster polling.
+- The poll loop in `rememberPlayerState` has `state.fastPolling` as a third `LaunchedEffect` key (the loop restarts at once on a switch) and waits `if (state.fastPolling) 100.milliseconds else 500.milliseconds`. The lyrics highlight now lags at most 100 ms.
+- `NowPlayingScreen`: `DisposableEffect(showLyrics) { player.fastPolling = showLyrics; onDispose { player.fastPolling = false } }`. On a key change `onDispose` runs first, then the body again, so the flag always equals `showLyrics`; leaving the tab (or the early `return` when the track becomes `null`) runs only `onDispose`. A `LaunchedEffect` has no exit block, so the flag would stay `true` after a tab switch.
+- Not per-frame / zero delay: Player has no position callback, polling every frame would wake the main thread and recompose the slider 60–120 times a second for nothing. The lyrics editor will read `controller.currentPosition` directly when stamping, so stamps are exact at any interval.
+
 ### Known issues / next steps
 - Offsets are not in the backup yet (would match tracks by path + file name, like favorites).
 - Rapid taps could in theory lose a step: the next tap may read `offsetMs` before the Flow re-emits the written value.
 - Offset buttons are shown even without synced lyrics, where they do nothing.
-- Polish left from 0.3: pause auto-scroll while the user drags, faster position poll while lyrics are shown, `animateColorAsState` for the background.
+- Polish left from 0.3: pause auto-scroll while the user drags, `animateColorAsState` for the background.
+- The poll loop still runs while paused.
+- Next: lyrics editor (`conceptArt/LyricsEditor.png`), stage 1 — screen over the tabs, ✕/✓, Plain/Synced tabs, Plain text field.
