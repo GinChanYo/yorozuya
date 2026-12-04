@@ -56,6 +56,8 @@ fun NowPlayingScreen(
     showMessage: (String) -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
+    offsetMs: Long,
+    onOffsetChange: (Long) -> Unit,
     background: NowBackground,
     modifier: Modifier = Modifier
 ) {
@@ -72,9 +74,6 @@ fun NowPlayingScreen(
     // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
     val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR })
     var showLyrics by remember { mutableStateOf(false) }
-    // Manual lyrics offset, > 0 = lyrics appear later. Keyed by track.id: resets on track change
-    // TODO: load/save per track from Room instead of starting at 0
-    var offsetMs by remember(track.id) { mutableStateOf(0L) }
     // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
     // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
     val lyrics by produceState<LyricsResult>(
@@ -139,7 +138,7 @@ fun NowPlayingScreen(
                 // TODO: more text options in lyrics mode (alignment, font, size, sync editor)
                 if (showLyrics) {
                     // Offset controls: -/+ by 100 ms, tap on the value resets it to 0
-                    IconButton(onClick = { offsetMs -= 100 }) {
+                    IconButton(onClick = { onOffsetChange(offsetMs - 100) }) {
                         Icon(
                             painterResource(R.drawable.ic_remove),
                             contentDescription = "Decrease offset"
@@ -147,12 +146,12 @@ fun NowPlayingScreen(
                     }
                     // %+.1f - always show the sign, one digit after the point: +0.3s, -0.5s
                     Text(
-                        text = String.format(Locale.US, "%+.1fs".format(offsetMs / 1000.0)),
+                        text = String.format(Locale.US, "%+.1fs", offsetMs / 1000.0),
                         modifier = Modifier
-                            .clickable { offsetMs = 0 }
+                            .clickable { onOffsetChange(0) }
                             .padding(horizontal = 4.dp)
                     )
-                    IconButton(onClick = { offsetMs += 100 }) {
+                    IconButton(onClick = { onOffsetChange(offsetMs + 100) }) {
                         Icon(
                             painterResource(R.drawable.ic_add),
                             contentDescription = "Increase offset"

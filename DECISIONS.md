@@ -110,6 +110,8 @@ Sections:
 
 **Background from the artwork, on the whole Now screen.** A Settings → Appearance option: None, Color (`androidx.palette`, `vibrantSwatch ?: dominantSwatch`) or Blur (`Modifier.blur`, available on our minSdk 33). Palette over MaterialKolor's `ImageBitmap.themeColor`, which is deprecated in 6.0 and removed in 7.0. Readability comes from a scrim — the theme `surface` at 0.6 alpha over the background — so text keeps the theme colors in light and dark mode. Palette runs only in Color mode.
 
+**Manual offset is saved per track, in Room.** Fine-tuning a sync takes effort, so it must survive restarts: table `lyrics_offsets(trackId, offsetMs)`, keyed like favorites, no row = 0 (setting 0 deletes the row). The database is the only source of truth — `AppScaffold` observes the current track's offset as a `Flow` and passes value + callback to the screen, the same pattern as favorites. `offsetMs > 0` = lyrics appear later; highlight and tap-to-seek both use `timeMs + offsetMs`. Controls (`−` / value / `+`, 100 ms) sit in the top row in lyrics mode. Not in the backup yet.
+
 **Pure logic gets unit tests.** Parsing (`parseSyncedLyrics`) has no Android dependencies, so it is tested with JUnit in `src/test` on the JVM, without a device.
 
 ### Version name between releases
@@ -185,7 +187,7 @@ Not in any list:
 * ✅ Parse `[mm:ss.xx]` into `LyricLine(timeMs, text)`, unit-tested
 * ✅ Synced display on the "Now" tab: highlight the current line, auto-scroll, tap a line to seek
 * ✅ Background from the artwork: None / Color (Palette) / Blur, in Settings → Appearance
-* Manual lyrics offset adjustment
+* ✅ Manual lyrics offset adjustment, saved per track (see "Manual offset is saved per track, in Room")
 
 ## Version 0.4 — metadata fixing and online cover art
 

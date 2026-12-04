@@ -9,15 +9,17 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 
 @Database(
-    entities = [FavoriteEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
-    version = 3,
+    entities = [FavoriteEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class, LyricsOffsetEntity::class],
+    version = 4,
     // Whole upgrade chain: an install on any older version is migrated step by step.
     // 2->3: position column in favorites (for reordering)
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
+    // 3->4: lyrics_offsets table
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)]
 )
 abstract class YorozuyaDatabase : RoomDatabase(){
     abstract fun favoriteDao() : FavoriteDao
     abstract fun playlistDao() : PlaylistDao
+    abstract fun lyricsOffsetDao() : LyricsOffsetDao
     companion object {
         @Volatile
         private var instance: YorozuyaDatabase? = null

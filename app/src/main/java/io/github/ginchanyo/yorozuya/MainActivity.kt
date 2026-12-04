@@ -150,6 +150,14 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     val favoriteDao = remember { YorozuyaDatabase.get(context).favoriteDao() }
     val favoriteIds by remember { favoriteDao.observeIds()}.collectAsState(initial = emptyList())
 
+    val lyricsOffsetDao = remember { YorozuyaDatabase.get(context).lyricsOffsetDao() }
+    // Lyrics offset of the playing track, null = no row (offset 0).
+    // Keyed by the track id: without the key the Flow of the first track would stay subscribed forever.
+    // The database is the only source of truth, NowPlayingScreen just shows the value and reports changes
+    val currentTrackId = currentTrack?.id
+    val lyricsOffset by remember(currentTrackId) {
+        if (currentTrackId == null) flowOf(null) else lyricsOffsetDao.observe(currentTrackId)
+    }.collectAsState(initial = null)
     val isCurrentFavorite = currentTrack != null && currentTrack.id in favoriteIds
     val toggleFavorite: (Long) -> Unit = { id ->
         scope.launch {
@@ -162,6 +170,18 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             }
         }
     }
+    // Offset 0 deletes the row instead of storing zeros
+    val onLyricsOffsetChange: (Long) -> Unit = { value ->
+        scope.launch {
+            val id = currentTrack?.id ?: return@launch
+            if (value == 0L) {
+                lyricsOffsetDao.remove(id)
+            } else {
+                lyricsOffsetDao.set(LyricsOffsetEntity(id, value))
+            }
+        }
+    }
+
     val playlistDao = remember { YorozuyaDatabase.get(context).playlistDao() }
     val playlists by remember { playlistDao.observePlaylists() }.collectAsState(initial = emptyList())
     var openedList by remember { mutableStateOf<PlaylistTarget?>(null) }
@@ -406,6 +426,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     track = currentTrack,
                     showMessage = showMessage,
                     isFavorite = isCurrentFavorite,
+                    offsetMs = lyricsOffset ?: 0L,
+                    onOffsetChange = onLyricsOffsetChange,
                     background = themeSettings.nowBackground,
                     onToggleFavorite = {currentTrack?.let {toggleFavorite(it.id)}}
                 )

@@ -151,6 +151,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `toLong()`, `toFloat()` | Numeric conversion. |
 | `coerceAtLeast(0L)` | Clamp to minimum. |
 | `"%d:%02d".format(a, b)` | printf-style formatting. |
+| `String.format(Locale.US, "%+.1fs", x)` | Formatting with a fixed locale (decimal point, not comma). `%+.1f` = always a sign, one digit after the point. Pattern and arguments in **one** call: `String.format(Locale.US, "...".format(x))` formats twice, the locale is ignored. |
 | `?.let { }` | Run block only if not null; value is `it`. |
 | `x?.let { v -> Composable(v) }` | Draw something only while `x` is not null (e.g. a dialog for `actionTrack`). |
 | `isNullOrBlank()` | On `String?`: `true` for `null`, `""` and whitespace only. Has a contract: after `!s.isNullOrBlank()` the compiler smart-casts `s` to `String` (like `[NotNullWhen(false)]`). |
@@ -179,6 +180,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `suspend fun` | Function that can pause a coroutine; callable only from a coroutine (`async Task`). |
 | `Flow<T>` | Stream of values over time (`IAsyncEnumerable`/`IObservable`); Room emits a new value on every table change. |
 | `flowOf(x)` | `Flow` that emits one fixed value (e.g. `flowOf(emptyList())` as a "nothing" branch). |
+| `remember(id) { if (id == null) flowOf(null) else dao.observe(id) }.collectAsState(initial = null)` | Observe a row of the current item: the key gives a new `Flow` when the item changes, `flowOf(null)` when there is none. |
 | `flow.first { cond }` | Suspend until the flow emits a matching value, return it. |
 | `CancellationException` | Thrown inside a coroutine when it is cancelled. A general `catch (e: Exception)` would swallow it: put `catch (e: CancellationException) { throw e }` before it. Catching only specific types (`IOException`, `SerializationException`) lets it pass by itself. |
 
@@ -458,6 +460,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `@Dao interface` | Database access functions; Room generates the implementation. |
 | `@Query("SELECT ... WHERE id = :id")` | SQL for the function below it; `:id` = function parameter. Checked at build time. |
 | `@Insert(onConflict = OnConflictStrategy.IGNORE)` | Insert a row; IGNORE = skip if the key exists. |
+| `@Upsert suspend fun set(row)` | Insert, or update the existing row with the same primary key (SQL `INSERT ... ON CONFLICT DO UPDATE`). |
+| DAO write without `suspend` | Room generates a blocking call; on the main thread it throws. Writes are `suspend`, so `setQueryCoroutineContext(IO)` moves them off the main thread. |
 | `@Insert suspend fun x(row): Long` | Returns the new row id. |
 | `@Insert(onConflict = IGNORE)` returning `Long` | `-1` if the row was skipped because the key exists. |
 | `@PrimaryKey(autoGenerate = true) val id: Long = 0` | Database assigns the id on insert; `0` is a placeholder. |
@@ -508,7 +512,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `TrackLoader.kt` | `loadTracks(context): List<Track>` | Query MediaStore for music. |
 | `Tabs.kt` | `enum class Tab(label, icon)` | `QUEUE`, `NOW_PLAYING`, `PLAYLISTS`, `STORAGE`, `DOWNLOADER`; icon = `R.drawable.ic_*`. |
 | `MainActivity.kt` | `MainActivity` | Entry point; `rememberThemeSettings()` + `YorozuyaTheme(theme, mode, amoled) { AppScaffold(themeSettings) }`. |
-| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`; `bottomBar` = mini player + `NavigationBar`. |
+| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room); `bottomBar` = mini player + `NavigationBar`. |
 | `QueueScreen.kt` | `QueueScreen(player, tracks, source, sources, onSourceChange, hasPermission, listState, showMessage, onTrackLongClick, onSettingsClick)` | Queue tab: gear + list dropdown + shuffle/repeat buttons, the chosen list (real queue if it's playing, dimmed if not). Auto-scroll lives in `AppScaffold`. |
 | `QueueSource.kt` | `sealed interface QueueSource { Library, Favorites, Playlist(id) }` | Which list the queue was started from / is picked in the Queue dropdown. |
 | | `QueueSource.toPrefString()`, `queueSourceFromPrefString(text)` | `"library"` / `"favorites"` / `"playlist:42"` for prefs; `null` for broken text. |
@@ -527,8 +531,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (lyrics toggle), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
-| | `LyricsView(lyrics, positionMs: () -> Long, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs)`. Plain: scrolling `Box`. Other states: a short message. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (offset `−`/value/`+` in lyrics mode, lyrics toggle), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
+| | `LyricsView(lyrics, positionMs: () -> Long, offsetMs, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast` over `timeMs + offsetMs`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs + offsetMs)`. Plain: scrolling `Box`. Other states: a short message. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
 | | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
 | | `fetchLyrics(track): LyricsResult` | `suspend`, OkHttp GET on IO; no artist → `NotFound` without a request, album only if present, duration in seconds, `User-Agent` with `REPO_URL`. |
@@ -564,7 +568,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `CallBack` | Session callback: allows and handles `stopCommand`; `onSetMediaItems` shuffles a new list when shuffle is on. |
 | `FavoriteEntity.kt` | `FavoriteEntity(trackId, addedAt, position)` | Row of table `favorites`. |
 | `FavoriteDao.kt` | `observeIds()` (by position), `observeIdsNewestFirst()` (unused), `add(fav)`, `remove(id)`, `topPosition()`, `setPosition()`, `getAll()` (for backup), `reorder(ids)` | Favorites queries. |
-| `YorozuyaDatabase.kt` | `YorozuyaDatabase.get(context)` | Singleton Room database `yorozuya.db` (version 3). |
+| `YorozuyaDatabase.kt` | `YorozuyaDatabase.get(context)` | Singleton Room database `yorozuya.db` (version 4). |
+| `LyricsOffsetEntity.kt` | `LyricsOffsetEntity(trackId, offsetMs)` | Row of table `lyrics_offsets`; no row = offset 0. |
+| `LyricsOffsetDao.kt` | `observe(trackId): Flow<Long?>`, `set(entity)` (`@Upsert`), `remove(trackId)` | Lyrics offset queries. |
 | `PlaylistEntity.kt` | `PlaylistEntity(id, name, createdAt)` | Row of table `playlists`. |
 | `PlaylistTrackEntity.kt` | `PlaylistTrackEntity(playlistId, trackId, position)` | Row of table `playlist_tracks`; cascade-deleted with its playlist. |
 | `PlaylistDao.kt` | `observePlaylists()`, `createPlaylist()`, `deletePlaylist(id)`, `observeTrackIds(id)`, `topPosition(id)`, `bottomPosition(id)`, `insertTrack(row)`, `addTrack(): Boolean`, `removeTrack()`, `observeAllTracks()`, `rename()`, `getAllPlaylists()`, `getTrackIds(id)`, `setPosition()`, `reorder(id, ids)` | Playlist queries. |

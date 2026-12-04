@@ -1475,3 +1475,36 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - Optional: `animateColorAsState` for a smooth color change between tracks.
 - Text options row in lyrics mode (alignment, font, size, sync editor button).
 - Several timestamps on one LRC line still unsupported.
+
+## 2026-12-04 — Manual lyrics offset, saved per track in Room
+
+### Added: offset applied to the synced lyrics
+- `LyricsView` got `offsetMs: Long`. A line becomes current at `line.timeMs + offsetMs` (`offsetMs > 0` = lyrics appear later); a tap on a line seeks to the same shifted time, clamped with `coerceAtLeast(0)` so a negative offset can't seek before the start.
+- `remember(lines, offsetMs) { derivedStateOf { ... } }`: `offsetMs` is a plain `Long`, not a `State`, so `derivedStateOf` can't see it change; as a `remember` key it rebuilds the derived state on every new offset.
+
+### Added: offset controls in the "Now" top row
+- Only in lyrics mode, left of the `ic_lyrics` button: `−` / value / `+`, step 100 ms; a tap on the value resets it to 0.
+- Value text: `String.format(Locale.US, "%+.1fs", offsetMs / 1000.0)` — `+` always shows the sign, `Locale.US` keeps the decimal point on a Russian-locale phone.
+- `Row(verticalAlignment = Alignment.CenterVertically)`: the text is centered between the 48 dp `IconButton`s.
+- New vector drawables `ic_add.xml`, `ic_remove.xml`: the project has no `material-icons` library, all icons are XML in `res/drawable` and go through `painterResource`.
+
+### Added: `lyrics_offsets` table (database version 4)
+- `LyricsOffsetEntity(trackId, offsetMs)`, `trackId` is the primary key (same key as favorites).
+- `LyricsOffsetDao`: `observe(trackId): Flow<Long?>` (`null` = no row), `@Upsert suspend fun set(entity)`, `suspend fun remove(trackId)`. Offset 0 deletes the row, so the table holds only real adjustments.
+- `YorozuyaDatabase`: entity added, `version = 4`, `AutoMigration(from = 3, to = 4)`; schema `app/schemas/.../4.json` exported (commit it: the next AutoMigration diffs against it).
+- `AppScaffold`: `remember(currentTrackId) { if (currentTrackId == null) flowOf(null) else dao.observe(currentTrackId) }.collectAsState(initial = null)`; `onLyricsOffsetChange` launches `remove` / `set` for the current track (`currentTrack?.id ?: return@launch`). `NowPlayingScreen` gets `offsetMs = lyricsOffset ?: 0L` and `onOffsetChange` — the database is the only source of truth, the screen holds no offset state.
+
+### Bugs fixed during development
+- **`Icons.Default.Add/Remove`** unresolved: no icons library → own vector drawables.
+- **`"%+1.fs"`** (width 1, precision 0) instead of `"%+.1fs"`: the value showed whole seconds only.
+- **`String.format(Locale.US, "%+.1fs".format(x))`**: formatted twice — the inner `format` already used the phone locale, the outer one got a finished string as the pattern. Pattern and value now go into one call.
+- **`@Upsert fun set`** without `suspend`: Room would generate a blocking call, and a database query on the main thread throws.
+- **`LyricsOffsetDao.observe()`**: called on the interface (type) instead of the `lyricsOffsetDao` instance, without the track id.
+- **`onOffsetChange = onLyricsOffsetChange ?: 0L`**: Elvis on a non-null function → common type `Any`, type mismatch.
+- **`val id`** at `AppScaffold` level shadowed the `id` parameters of lambdas below → renamed `currentTrackId`.
+
+### Known issues / next steps
+- Offsets are not in the backup yet (would match tracks by path + file name, like favorites).
+- Rapid taps could in theory lose a step: the next tap may read `offsetMs` before the Flow re-emits the written value.
+- Offset buttons are shown even without synced lyrics, where they do nothing.
+- Polish left from 0.3: pause auto-scroll while the user drags, faster position poll while lyrics are shown, `animateColorAsState` for the background.
