@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import io.github.ginchanyo.yorozuya.ui.theme.NowBackground
+import java.util.Locale
 
 // "Now" tab: big artwork, title/artist/album, seek bar and all playback controls.
 // track is nullable - before anything was played there is no current track
@@ -71,6 +72,9 @@ fun NowPlayingScreen(
     // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
     val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR })
     var showLyrics by remember { mutableStateOf(false) }
+    // Manual lyrics offset, > 0 = lyrics appear later. Keyed by track.id: resets on track change
+    // TODO: load/save per track from Room instead of starting at 0
+    var offsetMs by remember(track.id) { mutableStateOf(0L) }
     // Loads lyrics asynchronously; track.id cancels the previous request and refetches on track change.
     // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
     val lyrics by produceState<LyricsResult>(
@@ -131,8 +135,30 @@ fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         )
         {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                // TODO: text options in lyrics mode
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                // TODO: more text options in lyrics mode (alignment, font, size, sync editor)
+                if (showLyrics) {
+                    // Offset controls: -/+ by 100 ms, tap on the value resets it to 0
+                    IconButton(onClick = { offsetMs -= 100 }) {
+                        Icon(
+                            painterResource(R.drawable.ic_remove),
+                            contentDescription = "Decrease offset"
+                        )
+                    }
+                    // %+.1f - always show the sign, one digit after the point: +0.3s, -0.5s
+                    Text(
+                        text = String.format(Locale.US, "%+.1fs".format(offsetMs / 1000.0)),
+                        modifier = Modifier
+                            .clickable { offsetMs = 0 }
+                            .padding(horizontal = 4.dp)
+                    )
+                    IconButton(onClick = { offsetMs += 100 }) {
+                        Icon(
+                            painterResource(R.drawable.ic_add),
+                            contentDescription = "Increase offset"
+                        )
+                    }
+                }
                 IconButton(
                     onClick = { showLyrics = !showLyrics }
                 ) {
@@ -148,6 +174,7 @@ fun NowPlayingScreen(
                 LyricsView(
                     lyrics = lyrics,
                     positionMs = { player.position },
+                    offsetMs = offsetMs,
                     onSeek = { ms ->
                         player.seekTo(ms)
                         player.position = ms
@@ -274,6 +301,7 @@ fun NowPlayingScreen(
 fun LyricsView(
     lyrics: LyricsResult,
     positionMs: () -> Long,
+    offsetMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -299,10 +327,10 @@ fun LyricsView(
                 val lines = remember(lyrics) { parseSyncedLyrics(lyrics.synced) }
 
                 // Last line whose time has passed; -1 before the first line
-                val currentIndex by remember(lines) {
+                val currentIndex by remember(lines, offsetMs) {
                     derivedStateOf {
                         val pos = positionMs()
-                        lines.indexOfLast { it.timeMs <= pos }
+                        lines.indexOfLast { it.timeMs + offsetMs <= pos }
                     }
                 }
 
@@ -332,7 +360,7 @@ fun LyricsView(
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSeek(line.timeMs) }
+                                .clickable { onSeek((line.timeMs + offsetMs).coerceAtLeast(0)) }
                                 .padding(vertical = 4.dp)
                         )
                     }
