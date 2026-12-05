@@ -4,6 +4,7 @@ package io.github.ginchanyo.yorozuya
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -13,10 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
@@ -27,8 +30,10 @@ import kotlin.time.Duration.Companion.milliseconds
 // @Stable - promise to Compose that changes of this object are always reported through state (mutableStateOf fields),
 // so Compose can skip redrawing composables that receive it when nothing they read has changed
 @Stable
-class PlayerState (private val prefs: SharedPreferences){
-    companion object {private const val KEY_ACTIVE_SOURCE = "active_source"}
+class PlayerState(private val prefs: SharedPreferences) {
+    companion object {
+        private const val KEY_ACTIVE_SOURCE = "active_source"
+    }
 
     // "by mutableStateOf" works inside a class too, not only with remember: each field is observable on its own,
     // and a composable redraws only when a field it actually reads changes.
@@ -38,11 +43,13 @@ class PlayerState (private val prefs: SharedPreferences){
     var isPlaying by mutableStateOf(false)
     var shuffleEnabled by mutableStateOf(false)
     var repeatMode by mutableStateOf(Player.REPEAT_MODE_OFF)
+
     // Playback position and track length in milliseconds, polled from the controller (see LaunchedEffect in rememberPlayerState below)
     var position by mutableStateOf(0L)
     var duration by mutableStateOf(0L)
 
     var fastPolling by mutableStateOf(false)
+
     // Value is loaded from prefs on object creation, and saved in playQueue
     var activeSource: QueueSource? by mutableStateOf(queueSourceFromPrefString(prefs.getString(KEY_ACTIVE_SOURCE, null)))
 
@@ -51,7 +58,7 @@ class PlayerState (private val prefs: SharedPreferences){
 
     // Reads current state right after connecting, because listener only reports *future* changes:
     // without it, returning to the app showed nothing as playing until next track change
-    fun syncFrom(p: Player){
+    fun syncFrom(p: Player) {
         currentTrackId = p.currentMediaItem?.mediaId?.toLongOrNull()
         queueIds = readQueueIds(p)
         isPlaying = p.isPlaying
@@ -60,12 +67,12 @@ class PlayerState (private val prefs: SharedPreferences){
     }
 
     // Replaces the whole queue with given tracks and starts playing from startIndex
-    fun playQueue(tracks: List<Track>, startIndex: Int, source: QueueSource){
+    fun playQueue(tracks: List<Track>, startIndex: Int, source: QueueSource) {
         // "?: return" - not connected yet, nothing to control
         val mc = controller ?: return
         mc.setMediaItems(
             // map - LINQ Select: Track -> MediaItem
-            tracks.map{
+            tracks.map {
                 // mediaId - our own label for the item (MediaStore id as text), so any
                 // controller can tell which track is playing without relying on list indices
                 MediaItem.Builder()
@@ -86,28 +93,36 @@ class PlayerState (private val prefs: SharedPreferences){
             .apply()
     }
 
-    fun togglePlayPause(){
+    fun togglePlayPause() {
         val mc = controller ?: return
         if (mc.isPlaying) mc.pause() else mc.play()
     }
 
     // Tap on a track in any list: the playing one - pause/resume, another one - play queue starting from it
     // same list that is playing - jump to the track inside the current queue, so shuffled order is kept
-    fun playOrToggle(track: Track, queue: List<Track>, source: QueueSource){
+    fun playOrToggle(track: Track, queue: List<Track>, source: QueueSource) {
         val queueIndex = queueIds.indexOf(track.id)
         if (track.id == currentTrackId && source == activeSource) togglePlayPause()
-        else if (source == activeSource && queueIndex != -1){
+        else if (source == activeSource && queueIndex != -1) {
             val mc = controller ?: return
             mc.seekToDefaultPosition(queueIndex)
             mc.play()
-        }
-        else playQueue(queue, queue.indexOf(track), source)
+        } else playQueue(queue, queue.indexOf(track), source)
+    }
+
+    fun playFromStart(trackId: Long): Boolean {
+        val index = queueIds.indexOf(trackId)
+        if (index == -1) return false
+        val mc = controller ?: return false
+        mc.seekToDefaultPosition(index)
+        mc.play()
+        return true
     }
 
     // Mirrors a drag in a playlist onto the live queue, so playback follows the new order.
     // Only when the queue is exactly that playlist in its old order - otherwise it's some other
     // list (e.g. All tracks) and moving items there would scramble it
-    fun moveInQueue(oldOrder: List<Track>, from: Int, to: Int){
+    fun moveInQueue(oldOrder: List<Track>, from: Int, to: Int) {
         val mc = controller ?: return
         // == on lists compares contents element by element (like SequenceEqual in C#)
         if (queueIds == oldOrder.map { it.id }) {
@@ -117,20 +132,28 @@ class PlayerState (private val prefs: SharedPreferences){
     }
 
     // Single-expression bodies; "?." - call only if controller isn't null, otherwise do nothing
-    fun next() { controller?.seekToNextMediaItem()}
-    fun previous() {controller?.seekToPreviousMediaItem()}
-    fun seekTo(ms: Long) {controller?.seekTo(ms)}
+    fun next() {
+        controller?.seekToNextMediaItem()
+    }
+
+    fun previous() {
+        controller?.seekToPreviousMediaItem()
+    }
+
+    fun seekTo(ms: Long) {
+        controller?.seekTo(ms)
+    }
 
     // UI field is flipped right away so the button reacts instantly; the listener will confirm it later
-    fun toggleShuffle(){
+    fun toggleShuffle() {
         shuffleEnabled = !shuffleEnabled
         controller?.shuffleModeEnabled = shuffleEnabled
     }
 
     // Off -> All -> One -> Off
-    fun cycleRepeat(){
+    fun cycleRepeat() {
         // when - like C# switch expression, returns a value
-        val next = when (repeatMode){
+        val next = when (repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
@@ -140,11 +163,20 @@ class PlayerState (private val prefs: SharedPreferences){
     }
 
     // This method is called on playlist deletion, so that after restart dropdown menu won't open on list that does not exist anymore
-    fun forgetSource(source: QueueSource){
-        if (source == activeSource){
+    fun forgetSource(source: QueueSource) {
+        if (source == activeSource) {
             activeSource = null
             prefs.edit().remove(KEY_ACTIVE_SOURCE).apply()
         }
+    }
+
+    // Asks the service to pause at the end of the current track (lyrics editor), see PlaybackService.onCustomCommand
+    fun setPauseAtEnd(enabled: Boolean) {
+        controller?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_PAUSE_AT_END, Bundle.EMPTY),
+            // bundleOf builds a Bundle from pairs; "a" to b creates a Pair
+            bundleOf(PlaybackService.ARG_ENABLED to enabled)
+        )
     }
 }
 
@@ -152,7 +184,7 @@ class PlayerState (private val prefs: SharedPreferences){
 // and ties its lifetime to the screen (same idea as rememberLazyListState()).
 // It returns a value, so its name starts lowercase, unlike composables that draw UI
 @Composable
-fun rememberPlayerState(): PlayerState{
+fun rememberPlayerState(): PlayerState {
     val context = LocalContext.current
     val state = remember { PlayerState(context.getSharedPreferences("ui_state", Context.MODE_PRIVATE)) }
 
@@ -162,7 +194,7 @@ fun rememberPlayerState(): PlayerState{
     // fastPolling set by screens that need a precise position (lyrics, editor): poll every 100 ms instead of 500
     LaunchedEffect(state.controller, state.isPlaying, state.fastPolling) {
         val mc = state.controller ?: return@LaunchedEffect
-        while (true){
+        while (true) {
             state.position = mc.currentPosition
             // duration is C.TIME_UNSET (negative) until the track is prepared; coerceAtLeast clamps it to 0
             state.duration = mc.duration.coerceAtLeast(0L)
@@ -172,10 +204,11 @@ fun rememberPlayerState(): PlayerState{
             delay(if (state.fastPolling) 100.milliseconds else 500.milliseconds)
         }
     }
+
     // DisposableEffect - is like a brother of LaunchedEffect, but with cleaning.
     // onDispose block executed when screen disappears. Controller holds a connection to the service - if not
     // released, it leaks. Anything that is required to close, is closed with DisposableEffect
-    DisposableEffect(context){
+    DisposableEffect(context) {
         // Session token - services' address, thanks to which connection is available
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         // Establishes the connection async-ly: service may yet not start, that's why returns ListenableFuture -
@@ -188,11 +221,12 @@ fun rememberPlayerState(): PlayerState{
             {
                 val mc = future.get()
                 // object : Player.Listener { } - anonymous object implementing interface; only overridden methods react
-                mc.addListener(object : Player.Listener{
-                    override fun onIsPlayingChanged(playing: Boolean){
+                mc.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(playing: Boolean) {
                         state.isPlaying = playing
                     }
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int){
+
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         state.currentTrackId = mediaItem?.mediaId?.toLongOrNull()
                     }
 
@@ -205,6 +239,7 @@ fun rememberPlayerState(): PlayerState{
                     override fun onRepeatModeChanged(repeatMode: Int) {
                         state.repeatMode = repeatMode
                     }
+
                     // Timeline is the whole queue, it activates at set, add, remove or move
                     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                         state.queueIds = readQueueIds(mc)
@@ -226,11 +261,11 @@ fun rememberPlayerState(): PlayerState{
 }
 
 // Human-readable name of a repeat mode, for button text and messages
-fun repeatModeName(mode: Int): String = when (mode){
+fun repeatModeName(mode: Int): String = when (mode) {
     Player.REPEAT_MODE_ALL -> "All"
     Player.REPEAT_MODE_ONE -> "One"
     else -> "Off"
 }
 
 // "0 until n" - range 0..n-1; mapNotNull turns each index into the mediaId stored in playQueue. Elements with non-numeric mediaId are skipped
-fun readQueueIds(p: Player): List<Long> =  (0 until p.mediaItemCount).mapNotNull { p.getMediaItemAt(it).mediaId.toLongOrNull() }
+fun readQueueIds(p: Player): List<Long> = (0 until p.mediaItemCount).mapNotNull { p.getMediaItemAt(it).mediaId.toLongOrNull() }

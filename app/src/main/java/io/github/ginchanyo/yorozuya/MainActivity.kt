@@ -418,6 +418,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     is LyricsResult.Found -> r.synced ?: r.plain ?: "";
                     else -> ""
                 },
+                player = player,
+                showMessage = showMessage,
                 onClose = { lyricsEditorTrack = null }
             )
             // Only the selected tab's screen is in composition; when is exhaustive over the enum, so no else needed

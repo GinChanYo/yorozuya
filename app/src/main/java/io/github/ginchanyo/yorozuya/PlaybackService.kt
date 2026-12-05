@@ -5,6 +5,8 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -22,8 +24,6 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import android.os.Handler
-import android.os.Looper
 
 // MediaSessionService - ready template made by Google, that calls foreground-service and draws notification with buttons
 // MediaSession - wrapper above player, that makes it accessible from outside: in system, via notification bar, using Bluetooth control and etc
@@ -33,8 +33,9 @@ import android.os.Looper
 class PlaybackService : MediaSessionService() {
     // lateinit - promise to compiler that value will exist, but not now, later in onCreate
     private lateinit var prefs: SharedPreferences
+
     // companion object - analog to "static" from C#
-    companion object{
+    companion object {
         // const val - compile-time constant (like C# const); only primitives and String allowed
         // PREFS_NAME is the name of the SharedPreferences file, KEY_* are keys inside it
         private const val PREFS_NAME = "playback_state"
@@ -44,38 +45,42 @@ class PlaybackService : MediaSessionService() {
         private const val KEY_SHUFFLE = "shuffle"
         private const val KEY_ORIGINAL = "original"
         private const val KEY_REPEAT = "repeat"
+
+        // Public (no "private"): PlayerState sends this command, so both sides share one spelling
+        const val CMD_PAUSE_AT_END = "SET_PAUSE_AT_END"
+        const val ARG_ENABLED = "enabled"
     }
 
     // 0 until n - range 0...n-1 (n excluded); map -> LINQ Select; result e.g. "12,57,103"
     private fun readItems(p: Player): List<MediaItem> = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
 
-    private fun idsToItems(text: String?): List<MediaItem>{
+    private fun idsToItems(text: String?): List<MediaItem> {
         if (text.isNullOrEmpty()) return emptyList()
         // Base URI of all audio files; id appended to it gives URI of one concrete track
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         // mapNotNull - map, but drops nulls; toLongOrNull() returns null for broken text instead of throwing,
         // and ?.let runs the block only when the value isn't null
-        return text.split(",").mapNotNull{
-            idText-> idText.toLongOrNull()?.let{
-                id -> MediaItem.Builder()
-                .setUri(ContentUris.withAppendedId(collection,id))
-                .setMediaId(id.toString())
-                .build()
+        return text.split(",").mapNotNull { idText ->
+            idText.toLongOrNull()?.let { id ->
+                MediaItem.Builder()
+                    .setUri(ContentUris.withAppendedId(collection, id))
+                    .setMediaId(id.toString())
+                    .build()
             }
         }
     }
 
-    private fun shuffledWithFirst(items: List<MediaItem>, firstIndex: Int): List<MediaItem>{
-        val currentItem =  items[firstIndex]
+    private fun shuffledWithFirst(items: List<MediaItem>, firstIndex: Int): List<MediaItem> {
+        val currentItem = items[firstIndex]
         val otherItems = items.filterIndexed { index, _ -> index != firstIndex }.shuffled()
         return listOf(currentItem) + otherItems
     }
 
-    private fun enableShuffle(p: Player){
+    private fun enableShuffle(p: Player) {
         if (p.mediaItemCount == 0) return
         originalOrder = readItems(p)
         val curIndex = p.currentMediaItemIndex
-        replaceAround(p,shuffledWithFirst(originalOrder, curIndex), 0)
+        replaceAround(p, shuffledWithFirst(originalOrder, curIndex), 0)
     }
 
     private fun disableShuffle(player: Player) {
@@ -93,7 +98,7 @@ class PlaybackService : MediaSessionService() {
 
     // Makes the queue equal to newOrder without touching the playing item,
     // So playback isn't interrupted. newOrder[newIndex] must be the current item
-    private fun replaceAround(p: Player, newOrder: List<MediaItem>, newIndex: Int){
+    private fun replaceAround(p: Player, newOrder: List<MediaItem>, newIndex: Int) {
         val cur = p.currentMediaItemIndex
 
         // Remove everything after current first: removing "before" would shift cur
@@ -108,12 +113,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     // Saves queue (as MediaStore ids), current track index and position, so playback can resume after restart
-    private fun saveState(){
+    private fun saveState() {
         // "?: return" (Elvis operator) - if session is already null, there is nothing to save, exit the function
         val player = mediaSession?.player ?: return
-        if(player.mediaItemCount == 0 ) return
-        val ids = readItems(player).joinToString(",") {it.mediaId}
-        val originalIds = originalOrder.joinToString(",") {it.mediaId}
+        if (player.mediaItemCount == 0) return
+        val ids = readItems(player).joinToString(",") { it.mediaId }
+        val originalIds = originalOrder.joinToString(",") { it.mediaId }
 
         // edit() opens a batch of changes; apply() writes them to disk asynchronously (commit() would block)
         prefs.edit()
@@ -127,7 +132,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     // Rebuilds the saved queue and puts player at saved track/position, paused (prepare without play)
-    private fun restoreState(player : Player){
+    private fun restoreState(player: Player) {
         // null is the default value if key doesn't exist yet (first launch)
         val saved = prefs.getString(KEY_QUEUE, null)
 
@@ -144,7 +149,11 @@ class PlaybackService : MediaSessionService() {
 
     // Custom command for the "Close" button. Its name (customAction) is how we recognize it in onCustomCommand
     private val stopCommand = SessionCommand("ACTION_STOP", Bundle.EMPTY)
+    // Lyrics editor: pause at the end of the current track instead of moving to the next one
+    private val pauseAtEndCommand = SessionCommand(CMD_PAUSE_AT_END, Bundle.EMPTY)
+    private lateinit var player: ExoPlayer
     private var mediaSession: MediaSession? = null
+
     // Keeps users' track order to restore after turning off shuffle
     private var originalOrder: List<MediaItem> = emptyList()
 
@@ -161,7 +170,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, /*  handleAudioFocus = */ true)
             //  handleAudioFocus = true makes ExoPlayer manage audio focus for you.
             // It pauses on a phone call and lowers or pauses your music when another app plays.
@@ -169,9 +178,10 @@ class PlaybackService : MediaSessionService() {
             // setHandleAudioBecomingNoisy(true) pauses playback when headphones are unplugged or Bluetooth disconnects.
             // Without it, the music would suddenly come out of the speaker.
             .build()
+        player = exoPlayer
 
         // Exoplayer always plays by list order, and shuffle is done by hand, manually replacing queue. Otherwise, there will be double shuffle
-        player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
+        exoPlayer.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
 
         // Intent - "message" describing what to open: here MainActivity
         val intent = Intent(this, MainActivity::class.java)
@@ -189,7 +199,7 @@ class PlaybackService : MediaSessionService() {
             .setDisplayName("Close")
             .setSessionCommand(stopCommand)
             .build()
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaSession.Builder(this, exoPlayer)
             // Callback decides which commands controllers may use and handles custom ones
             .setCallback(CallBack())
             // Extra buttons shown in the media notification
@@ -201,10 +211,10 @@ class PlaybackService : MediaSessionService() {
         // SharedPreferences - small key-value storage in a private XML file; MODE_PRIVATE - only our app can read it
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         // This call must be before listener, otherwise the listener would receive the restored shuffle-on event, reshuffle the restored queue and overwrite originalOrder
-        restoreState(player)
+        restoreState(exoPlayer)
         // object : Player.Listener { } - anonymous object implementing interface (like anonymous class in Java)
         // Save on track change and on play/pause, so position is fresh even if process gets killed
-        player.addListener(object : Player.Listener{
+        exoPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 saveState()
             }
@@ -215,10 +225,10 @@ class PlaybackService : MediaSessionService() {
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 mainHandler.post {
-                    if (player.shuffleModeEnabled) {
-                        enableShuffle(player)
+                    if (exoPlayer.shuffleModeEnabled) {
+                        enableShuffle(exoPlayer)
                     } else {
-                        disableShuffle(player)
+                        disableShuffle(exoPlayer)
                     }
                     saveState()
                 }
@@ -232,35 +242,44 @@ class PlaybackService : MediaSessionService() {
 
     // inner class - nested class that holds reference to outer PlaybackService, so it can use stopCommand and stopSelf()
     // (plain nested class in Kotlin is like static nested class in C#, without access to outer instance)
-    private inner class CallBack : MediaSession.Callback{
+    private inner class CallBack : MediaSession.Callback {
         // Called when a controller (our UI, notification, Bluetooth) connects: decide what it's allowed to do
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo
-        ) : MediaSession.ConnectionResult{
-            // Default commands + our stopCommand; without adding it, session would reject the button press
+        ): MediaSession.ConnectionResult {
+            // Default commands + our custom commands; without adding them, session would reject the calls
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                 .buildUpon()
                 .add(stopCommand)
+                .add(pauseAtEndCommand)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
                 .build()
         }
+
         // Called when a custom (non-standard) command arrives, e.g. our "Close" button
         override fun onCustomCommand(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
-            customCommand : SessionCommand,
-            args : Bundle
-        ) : ListenableFuture<SessionResult> {
-            if (customCommand.customAction == stopCommand.customAction){
-                // Stop playback, empty the queue (notification disappears), then shut down the service
-                session.player.stop()
-                session.player.clearMediaItems()
-                stopSelf()
-                // Result must be a ListenableFuture; Futures.immediateFuture wraps an already-ready value
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                stopCommand.customAction -> {
+                    // Stop playback, empty the queue (notification disappears), then shut down the service
+                    session.player.stop()
+                    session.player.clearMediaItems()
+                    stopSelf()
+                    // Result must be a ListenableFuture; Futures.immediateFuture wraps an already-ready value
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                pauseAtEndCommand.customAction -> {
+                    val enabled = args.getBoolean(ARG_ENABLED, false)
+                    player.pauseAtEndOfMediaItems = enabled
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }
             // Unknown command - let default implementation handle it (it answers "not supported")
             return super.onCustomCommand(session, controller, customCommand, args)
@@ -273,7 +292,7 @@ class PlaybackService : MediaSessionService() {
             startIndex: Int,
             startPositionMs: Long
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            if (!mediaSession.player.shuffleModeEnabled){
+            if (!mediaSession.player.shuffleModeEnabled) {
                 return super.onSetMediaItems(
                     mediaSession,
                     controller,
@@ -293,6 +312,7 @@ class PlaybackService : MediaSessionService() {
             )
         }
     }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
