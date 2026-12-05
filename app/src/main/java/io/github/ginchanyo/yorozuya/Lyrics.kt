@@ -115,17 +115,20 @@ suspend fun fetchLyrics(track: Track): LyricsResult {
     }
 }
 
+// Parses one LRC line; null if it has no timestamp
+fun parseLrcLine(line: String): LyricLine? {
+    return LRC_LINE.find(line)?.let { match ->
+        val (min, sec, frac, text) = match.destructured
+
+        // ".34" = centiseconds, ".345" = milliseconds: normalize both to 3 digits
+        val ms = frac.padEnd(3, '0').take(3).toLong()
+        val timestamp = min.toLong() * 60_000 + sec.toLong() * 1000 + ms
+
+        LyricLine(timeMs = timestamp, text = text.trim())
+    }
+}
+
 // Line without tag ([ar: ...], trash) gets thrown away
 fun parseSyncedLyrics(synced: String): List<LyricLine> {
-    return synced.lines().mapNotNull { line ->
-        LRC_LINE.find(line)?.let { match ->
-            val (min, sec, frac, text) = match.destructured
-
-            // ".34" = centiseconds, ".345" = milliseconds: normalize both to 3 digits
-            val ms = frac.padEnd(3, '0').take(3).toLong()
-            val timestamp = min.toLong() * 60_000 + sec.toLong() * 1000 + ms
-
-            LyricLine(timeMs = timestamp, text = text.trim())
-        }
-    }
+    return synced.lines().mapNotNull(::parseLrcLine)
 }
