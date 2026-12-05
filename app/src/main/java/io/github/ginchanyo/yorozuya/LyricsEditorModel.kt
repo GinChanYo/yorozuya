@@ -36,3 +36,10 @@ fun editorLinesToText(lines: List<EditorLine>): String {
         }
     }
 }
+
+// Returns a copy of the list where line [index] gets timeMs = ms
+fun List<EditorLine>.withTime(index: Int, ms:Long): List<EditorLine>{
+    return mapIndexed { i, line -> if (i == index) line.copy(timeMs = ms) else line}
+}
+
+

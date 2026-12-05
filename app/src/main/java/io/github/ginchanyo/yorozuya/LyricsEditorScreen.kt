@@ -1,25 +1,33 @@
 package io.github.ginchanyo.yorozuya
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +59,9 @@ fun LyricsEditorScreen(
     // the edited track is the one playing (the notification's "next" can still switch tracks)
     var started by rememberSaveable { mutableStateOf(false) }
     val active = started && player.currentTrackId == track.id
-
+    // The next awaited line
+    var activeIndex by rememberSaveable { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
     // Key Unit - runs once when the editor appears, onDispose when it leaves
     DisposableEffect(Unit) {
         player.fastPolling = true
@@ -62,6 +72,10 @@ fun LyricsEditorScreen(
     DisposableEffect(started) {
         if (started) player.setPauseAtEnd(true)
         onDispose { player.setPauseAtEnd(false) }
+    }
+
+    LaunchedEffect(activeIndex) {
+        listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
     }
 
     Column(
@@ -106,29 +120,28 @@ fun LyricsEditorScreen(
             // Synced tab: lines on top, player controls at the bottom (Plain doesn't need them)
             1 -> Column(Modifier.weight(1f)) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(lines) { line ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = line.timeMs?.let { formatLrcTime(it) } ?: "--:--.--",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = line.text.ifEmpty { "♪" },
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                    itemsIndexed(lines) { index, line ->
+                        EditorLineCard(
+                            line = line,
+                            isTarget = index == activeIndex,
+                            active = active,
+                            onSelect = { activeIndex = index },
+                            onStamp = {
+                                text = editorLinesToText(lines.withTime(index, player.currentPositionNow()))
+                                activeIndex = index + 1
+                            },
+                            onPlay = {
+                                line.timeMs?.let { player.seekTo(it) }
+                                if (!player.isPlaying) player.togglePlayPause()
+                            }
+                        )
                     }
                 }
                 EditorPlayerBar(
@@ -139,6 +152,53 @@ fun LyricsEditorScreen(
                         else showMessage("Track is not in the queue")
                     }
                 )
+            }
+        }
+    }
+}
+
+// One line of the Synced tab: stopwatch + time | text | play from this line.
+// isTarget - the line awaiting the next stamp (highlighted border); tap on the card makes it the target
+@Composable
+private fun EditorLineCard(
+    line: EditorLine,
+    isTarget: Boolean,
+    active: Boolean,
+    onSelect: () -> Unit,
+    onStamp: () -> Unit,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect),
+        border = if (isTarget) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        else CardDefaults.outlinedCardBorder()
+    ) {
+        // Everything inside these braces is the card's content
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = onStamp, enabled = active) {
+                    Icon(painterResource(R.drawable.ic_timer), contentDescription = "Stamp current time")
+                }
+                Text(
+                    text = line.timeMs?.let { formatLrcTime(it) } ?: "--:--.--",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            VerticalDivider(Modifier.height(40.dp).padding(horizontal = 8.dp))
+            Text(
+                text = line.text.ifEmpty { "♪" },
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onPlay, enabled = active && line.timeMs != null) {
+                Icon(painterResource(R.drawable.ic_play), contentDescription = "Play from this line")
             }
         }
     }

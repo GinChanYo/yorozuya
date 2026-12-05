@@ -61,6 +61,10 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `try` as expression | `val r = try { a() } catch (e: IOException) { b }`: the value of the last line of the branch that ran. |
 | Extension function `fun Track.toRef() = ...` | Declared outside the class, called like its method: `track.toRef()`; inside, `this` is the `Track` (C# extension method without `static`/`this`). |
 | `suspend fun LazyListState.centerOn(...)` | Extension functions can be `suspend` too. |
+| Function reference `mapNotNull(::parseLrcLine)` | Pass an existing function instead of a lambda (C# method group). |
+| Smart cast limits | Doesn't work on a delegated `var x by remember {...}` (could change between check and use) → copy to a local `val` first; inside a lambda (runs later) → `x?.let { }`. |
+| `when (val r = f()) { is A -> r.field; else -> ... }` | Bind the subject to a name; after `is A` it is smart-cast inside the branch. |
+| `a != b` in a lambda where `a = !a` was meant | Compiles (the comparison result is dropped), does nothing. Studio greys it out as unused. |
 | `class A(x: List<T>)` (no `val`) | Constructor parameter usable only while initializing fields (`private val index = x.groupBy { }`), not stored. |
 | `for (x in list) { }` | Plain loop (`foreach`); clearer than `map` when the body changes counters. |
 | `try { } catch (e: A) { } catch (e: B) { }` | Checked top to bottom: the more specific type goes first. |
@@ -110,6 +114,11 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `set + x`, `set - x` | New set with/without element (the old set is unchanged; a new object is what `mutableStateOf` notices). |
 | `map { }` | Transform each item (`Select`). |
 | `mapNotNull { }` | `map` dropping nulls. |
+| `mapIndexed { i, x -> }` | `map` with the index. `list.mapIndexed { i, l -> if (i == idx) l.copy(t = ms) else l }` = new list with one item changed. |
+| `filterNot { }` | Keep items for which the predicate is false. |
+| `dropLastWhile { it.isBlank() }` | Drop items from the end while the predicate holds (trailing blank lines). |
+| `s.ifEmpty { "♪" }` | The string itself, or the fallback if it's empty. |
+| `data.copy(field = x)` | Copy of a data class with some fields changed (C# record `with { }`). |
 | `associateBy { it.id }` | `Map` key → item (`ToDictionary`); `map[key]` returns `T?`. |
 | `associate { it.a to it.b }` | `Map` from a pair per item (key and value both chosen). |
 | `distinctBy { it.name }` | Keep the first item for each key, drop later duplicates (`DistinctBy`). |
@@ -193,6 +202,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `onCreate(savedInstanceState: Bundle?)` | Lifecycle callback: activity/service created. |
 | `onDestroy()` | Lifecycle callback: about to be destroyed. |
 | `super.onCreate(...)` | Call base implementation (`base.` in C#). |
+| Activity recreation | Rotation, dark mode, font size, language, split screen destroy and recreate the Activity: `remember` state is lost, `rememberSaveable` survives. |
+| `android:screenOrientation="portrait"` | On `<activity>` in `AndroidManifest.xml`: lock orientation. Ignored on large screens (≥ 600 dp) from Android 16 with targetSdk 36+. |
 | `Bundle` | Key-value container passed between components; `Bundle.EMPTY`. |
 | `Intent` | Message describing what to open/do. |
 | `PendingIntent.getActivity(...)` | Intent the system may fire later for us (notification tap). |
@@ -247,6 +258,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Recomposition | Compose calling the composable again with new state. |
 | `remember { }` | Keep a value across recompositions (lost when leaving composition). |
 | `remember(key1, key2) { }` | Recompute when a key changes. |
+| `val lines = remember(text) { parse(text) }` | Derived value cached by key (like `useMemo`): the single source of truth stays `text`, the list is recomputed only when it changes. |
+| `rememberSaveable { mutableStateOf(x) }` | Like `remember`, but survives Activity recreation (rotation, dark mode switch, process death). Only `Bundle` types (numbers, `String`, enum, …) without a custom `Saver`; save an id, not a `Track`. Lost when the composable leaves composition, like `remember`. |
+| `mutableIntStateOf(0)` | `Int` state without boxing (lint warns on `mutableStateOf(0)`); `mutableLongStateOf`, `mutableFloatStateOf` too. |
 | `var copy by remember(src) { mutableStateOf(src) }` | Local editable copy of a parameter, reset whenever a new `src` arrives (e.g. list reordered while dragging, reset by the database). |
 | `mutableStateOf(x)` | Observable value; writing it triggers redraw of readers. |
 | `var x by remember { mutableStateOf(...) }` | Standard pattern for local UI state. `var x = remember { value }` without `mutableStateOf` is a plain local: assigning it doesn't redraw anything. |
@@ -263,6 +277,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `rememberCoroutineScope()` | Scope for starting coroutines yourself, e.g. from `onClick`; cancelled when the composable leaves. |
 | `flow.collectAsState(initial)` | `Flow` → Compose `State`; recomposes on each new value. Wrap the flow in `remember { }` so it isn't recreated. |
 | `DisposableEffect(key) { ... onDispose { } }` | Effect with cleanup when leaving composition. On a key change: old `onDispose` first, then the body again. `onDispose { }` must be the last expression. Use it instead of `LaunchedEffect` when something must be undone on exit: `DisposableEffect(showLyrics) { player.fastPolling = showLyrics; onDispose { player.fastPolling = false } }`. |
+| `DisposableEffect(Unit) { on(); onDispose { off() } }` | Once on enter, cleanup on leave (editor: `fastPolling`). |
+| `DisposableEffect(flag) { if (flag) on(); onDispose { off() } }` | Side effect derived from state, not set in `onClick`: re-applied after recreation, undone on change and on leave (editor: pause at end while `started`). Compose runs the leaving screen's `onDispose` before the new screen's effects. |
 | `produceState(initial, key) { value = ... }` | Coroutine that produces state; returns `State`, read `.value` (or `val x by produceState<T>(...)`). The key restarts only the coroutine, **the state keeps the previous value**: reset it (`value = Loading`) at the start, or the old track's data stays on screen. |
 | `LocalContext.current` | Current `Context` inside a composable. |
 | `LocalUriHandler.current.openUri(url)` | Open a link in the browser (an `Intent` inside). |
@@ -289,6 +305,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Box { }` | Children stacked on top of each other, in declaration order (first = bottom layer). `contentAlignment`. |
 | `Modifier.matchParentSize()` | `BoxScope` only: take the `Box` size without affecting it (background layers; the content decides the size). `fillMaxSize()` would size the `Box` itself. |
 | `Spacer(Modifier...)` | Empty gap. |
+| `Modifier.weight(1f)` | On a **child** of `Row`/`Column`: take the parent's free space (width in `Row`, height in `Column`); unweighted children keep their own size. On the parent itself it would stretch the parent in *its* parent. Like `*` in a WPF Grid / `flex-grow: 1`. |
 | `LazyColumn(state, contentPadding) { items(list) { } }` | Scrollable list that only builds visible rows (RecyclerView). |
 | `items(list) { item -> }` | One row per list element inside `LazyColumn`. |
 | `itemsIndexed(list) { index, item -> }` | Same with the index (e.g. highlight `index == currentIndex`). `import androidx.compose.foundation.lazy.itemsIndexed`. |
@@ -392,6 +409,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Switch(checked, onCheckedChange)` | On/off toggle. |
 | `SingleChoiceSegmentedButtonRow { SegmentedButton(selected, onClick, shape = SegmentedButtonDefaults.itemShape(i, n)) { } }` | Connected row of options, one selected. |
 | `HorizontalDivider()` | Horizontal line. |
+| `VerticalDivider(Modifier.height(40.dp))` | Vertical line; give it a height inside a `Row`. |
+| `OutlinedCard(modifier, border) { content }` | Card with an outline; content goes into the trailing lambda (without it the card is empty). `border = BorderStroke(2.dp, color)` or `CardDefaults.outlinedCardBorder()` (default). |
+| `IconButton(onClick, enabled = cond)` | Disabled = grey, not tappable; a tap on a disabled button falls through to a clickable parent. |
 | `ListItem(headlineContent, supportingContent, leadingContent, trailingContent, modifier)` | Ready-made list row with slots: main text, grey line under it, left icon, right value. Styles come from the slot (no `style`/`color` on `Text`), padding/height built in. Clickable via `Modifier.clickable`. |
 | `supportingContent = { Text(x) }` vs `{ x }` | A slot must *draw*: a lambda that only returns a string compiles (the value is dropped to `Unit`) and shows nothing. |
 | `Box { TextButton(onClick = { expanded = true }) { }; DropdownMenu(expanded, onDismissRequest = { expanded = false }) { DropdownMenuItem(text = { Text(..) }, onClick = { }) } }` | Popup menu. It opens next to its **parent**, so the button and the menu share one `Box`. `onDismissRequest` = tap outside. |
@@ -425,6 +445,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `SessionCommand("ACTION_STOP", Bundle.EMPTY)`, `customAction` | Custom command and its name. |
 | `CommandButton.Builder(ICON_STOP).setDisplayName().setSessionCommand()` | Extra notification button. |
 | `SessionResult(RESULT_SUCCESS)` | Result of a custom command. |
+| `exoPlayer.pauseAtEndOfMediaItems = true` | ExoPlayer-only: pause at the end of the current item instead of moving on; a later `play()` moves to the next item (seek first to replay). Not on `Player`/`MediaController` → set via a custom command. |
+| `controller.sendCustomCommand(SessionCommand(name, Bundle.EMPTY), bundleOf("enabled" to true))` | Send our own command with arguments; the service reads `args.getBoolean(...)` in `onCustomCommand`. The command must be added in `onConnect`, or the session rejects it. `bundleOf` from `androidx.core.os`; `"a" to b` = `Pair`. |
 | `SessionToken(ctx, ComponentName)` | Address of the session for a controller. |
 | `MediaController.Builder(ctx, token).buildAsync()` | Connect UI to the service → `ListenableFuture`. |
 | `MediaController.releaseFuture(future)` | Disconnect. |
@@ -512,7 +534,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `TrackLoader.kt` | `loadTracks(context): List<Track>` | Query MediaStore for music. |
 | `Tabs.kt` | `enum class Tab(label, icon)` | `QUEUE`, `NOW_PLAYING`, `PLAYLISTS`, `STORAGE`, `DOWNLOADER`; icon = `R.drawable.ic_*`. |
 | `MainActivity.kt` | `MainActivity` | Entry point; `rememberThemeSettings()` + `YorozuyaTheme(theme, mode, amoled) { AppScaffold(themeSettings) }`. |
-| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room); `bottomBar` = mini player + `NavigationBar`. |
+| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), `lyricsEditorTrack: Track?` (editor instead of everything, bottom bar hidden), `showLyrics` (hoisted from the Now screen), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room); `bottomBar` = mini player + `NavigationBar`. |
 | `QueueScreen.kt` | `QueueScreen(player, tracks, source, sources, onSourceChange, hasPermission, listState, showMessage, onTrackLongClick, onSettingsClick)` | Queue tab: gear + list dropdown + shuffle/repeat buttons, the chosen list (real queue if it's playing, dimmed if not). Auto-scroll lives in `AppScaffold`. |
 | `QueueSource.kt` | `sealed interface QueueSource { Library, Favorites, Playlist(id) }` | Which list the queue was started from / is picked in the Queue dropdown. |
 | | `QueueSource.toPrefString()`, `queueSourceFromPrefString(text)` | `"library"` / `"favorites"` / `"playlist:42"` for prefs; `null` for broken text. |
@@ -531,7 +553,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (offset `−`/value/`+` in lyrics mode, lyrics toggle), `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, showLyrics, onToggleLyrics, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, lyrics toggle), `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
 | | `LyricsView(lyrics, positionMs: () -> Long, offsetMs, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast` over `timeMs + offsetMs`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs + offsetMs)`. Plain: scrolling `Box`. Other states: a short message. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
 | | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
@@ -539,8 +561,15 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `object LyricsCache { get(id), put(id, result) }` | In-memory cache by track id; `Error`/`Loading` are not stored. Main thread only. |
 | | `httpClient`, `lyricsJson`, `USER_AGENT` | Private file-level helpers. |
 | | `data class LyricLine(timeMs, text)` | One synced line; empty `text` = pause. |
-| | `parseSyncedLyrics(synced): List<LyricLine>` | `[mm:ss.xx] text` lines via `LRC_LINE` regex; untagged lines dropped, fraction padded to ms. |
+| | `parseLrcLine(line): LyricLine?` | One `[mm:ss.xx] text` line via `LRC_LINE` regex; `null` without a timestamp; fraction padded to ms. |
+| | `parseSyncedLyrics(synced): List<LyricLine>` | `lines().mapNotNull(::parseLrcLine)`; untagged lines dropped. |
 | `src/test/.../LyricsParserTest.kt` | `LyricsParserTest` | JUnit tests for `parseSyncedLyrics`. |
+| `LyricsEditorModel.kt` | `data class EditorLine(timeMs: Long?, text)` | Editor line; `null` = not stamped, empty text = pause. |
+| | `formatLrcTime(ms)`, `textToEditorLines(text)`, `editorLinesToText(lines)`, `List<EditorLine>.withTime(index, ms)` | `"mm:ss.cc"` / text → lines (metadata and trailing blanks dropped) / lines → text / copy with one line stamped. |
+| `src/test/.../LyricsEditorModelTest.kt` | `LyricsEditorModelTest` | JUnit tests for the editor model, incl. the text round trip. |
+| `LyricsEditorScreen.kt` | `LyricsEditorScreen(track, initialText, player, showMessage, onClose, modifier)` | Editor over the tabs: ✕ · Plain/Synced · ✓ (only closes for now). State: `text` (single source, `rememberSaveable`) → `lines = remember(text)`, `tab`, `started` / `active`, `activeIndex`, `listState`. Effects: `fastPolling` while open, pause at end while `started`, scroll to `activeIndex`. Plain = `OutlinedTextField`, Synced = `LazyColumn` of cards + player bar. |
+| | `EditorLineCard(line, isTarget, active, onSelect, onStamp, onPlay)` | Private: stopwatch + time, text, ▶ from this line; primary border on the target line. |
+| | `EditorPlayerBar(player, active, onStart)` | Private: seek bar (while active), ⏪ ∓5 s ⏩, ▶ starts the session / play-pause / replays from 0 at the end. |
 | `Artwork.kt` | `rememberArtwork(uri, sizePx): ImageBitmap?` | Load embedded cover off the main thread. |
 | | `ArtworkThumb(uri, size, sizePx, modifier)` | Small rounded cover with "♪" fallback. |
 | | `rememberArtworkColor(artwork?): Color?` | Palette on `Dispatchers.Default`: `vibrantSwatch ?: dominantSwatch`; `null` while computing / without artwork. |
@@ -551,6 +580,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `filter(tracks)` | Apply the filter to a track list. |
 | | `rememberLibraryFilter()` | Create once, keep across recompositions. |
 | `PlayerConnection.kt` | `class PlayerState(prefs)` | UI-side playback state: `controller`, `currentTrackId`, `isPlaying`, `shuffleEnabled`, `repeatMode`, `position`, `duration`, `queueIds` (real queue order), `activeSource` (loaded from / saved to prefs `ui_state`), `fastPolling` (set by a screen that needs a precise position). |
+| | `playFromStart(trackId): Boolean`, `setPauseAtEnd(enabled)`, `currentPositionNow()` | Lyrics editor: start a track from 0 inside the current queue (`false` if not there) / custom command `CMD_PAUSE_AT_END` to the service / exact `controller.currentPosition`. |
 | | `syncFrom(p)` | Copy current state after connecting. |
 | | `playQueue(tracks, startIndex, source)` | Replace queue, play, remember and save `activeSource`. |
 | | `forgetSource(source)` | If it's the active one: `activeSource = null` and its key removed (deleted playlist). |
@@ -565,7 +595,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `enableShuffle(p)` / `disableShuffle(p)` | Reorder the real queue / restore `originalOrder`; called via `mainHandler.post` from `onShuffleModeEnabledChanged`. |
 | | `replaceAround(p, newOrder, newIndex)` | Make the queue equal to `newOrder` without touching the playing item. |
 | | `shuffledWithFirst(items, firstIndex)`, `readItems(p)`, `idsToItems(text)` | Helpers: chosen item first + rest shuffled / queue items / `"12,57"` → items. |
-| | `CallBack` | Session callback: allows and handles `stopCommand`; `onSetMediaItems` shuffles a new list when shuffle is on. |
+| | `CMD_PAUSE_AT_END`, `ARG_ENABLED` | Public constants of the pause-at-end custom command, shared with `PlayerState`. |
+| | `CallBack` | Session callback: allows and handles `stopCommand` and `pauseAtEndCommand` (sets `player.pauseAtEndOfMediaItems`); `onSetMediaItems` shuffles a new list when shuffle is on. |
 | `FavoriteEntity.kt` | `FavoriteEntity(trackId, addedAt, position)` | Row of table `favorites`. |
 | `FavoriteDao.kt` | `observeIds()` (by position), `observeIdsNewestFirst()` (unused), `add(fav)`, `remove(id)`, `topPosition()`, `setPosition()`, `getAll()` (for backup), `reorder(ids)` | Favorites queries. |
 | `YorozuyaDatabase.kt` | `YorozuyaDatabase.get(context)` | Singleton Room database `yorozuya.db` (version 4). |

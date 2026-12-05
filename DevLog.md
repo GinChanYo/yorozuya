@@ -1516,3 +1516,54 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - Polish left from 0.3: pause auto-scroll while the user drags, `animateColorAsState` for the background.
 - The poll loop still runs while paused.
 - Next: lyrics editor (`conceptArt/LyricsEditor.png`), stage 1 — screen over the tabs, ✕/✓, Plain/Synced tabs, Plain text field.
+
+## 2026-12-05 / 2026-12-06 — Lyrics editor: screen, Plain tab, Synced tab with tap-to-stamp
+
+### Added: lyrics editor screen (stage 1)
+- `LyricsEditorScreen.kt`: a screen over the tabs, like Settings. Top row: ✕ · `Plain | Synced` (`SingleChoiceSegmentedButtonRow`, `weight(1f)` between the icons) · ✓. `BackHandler` closes it. ✓ only closes for now (saving is stage 3).
+- Plain tab: `OutlinedTextField` with the whole lyrics, `weight(1f)` fills the height. Text in `rememberSaveable`, survives rotation.
+- Opened by `ic_edit` in the "Now" top row (lyrics mode only): `NowPlayingScreen` got `onEditLyrics`.
+- `AppScaffold`: `lyricsEditorTrack: Track?` instead of a Boolean flag (null = closed): the editor stays on the track it was opened for even if playback moves on. Initial text from `LyricsCache`: `Found` → `synced ?: plain ?: ""`. The bottom bar (mini player + navigation) is hidden while the editor is open: a tab tap would silently drop the edits.
+- New icons `ic_close`, `ic_check`.
+
+### Changed: `showLyrics` hoisted to `AppScaffold`
+- It lived in `remember` inside `NowPlayingScreen`, which leaves composition when the editor opens (and on every tab switch), so "Now" came back on the artwork. Now `NowPlayingScreen(showLyrics, onToggleLyrics)`, same pattern as `isFavorite` / `onToggleFavorite`. Side effect: lyrics mode survives tab switches too.
+
+### Added: editor model (stage 2A), unit-tested
+- `LyricsEditorModel.kt`: `EditorLine(timeMs: Long?, text)` — `null` = not stamped yet (`LyricLine` needs a time, so its own class).
+- `formatLrcTime(ms)` → `"mm:ss.cc"` (truncated, minutes not wrapped). `textToEditorLines(text)`: drops metadata tags (`[ar: ...]`) and trailing blank lines, keeps blank lines in the middle (instrumental pause), trims. `editorLinesToText(lines)`: stamped pause = `[mm:ss.cc]` without a trailing space.
+- `Lyrics.kt`: `parseLrcLine(line): LyricLine?` extracted from `parseSyncedLyrics`, which is now `lines().mapNotNull(::parseLrcLine)`.
+- `LyricsEditorModelTest`: format, parsing, metadata, blank lines, serialization, round trip (Plain → Synced → Plain doesn't change the text), `withTime`.
+
+### Added: tab link (stage 2B)
+- `text` is the single source of truth; `val lines = remember(text) { textToEditorLines(text) }`. A stamp builds a new list and writes `text = editorLinesToText(...)`. No second state to sync between tabs, rotation-safe without a custom `Saver`; ms are truncated to centiseconds (LRC precision).
+
+### Added: the editor drives playback (stage 2C1)
+- Stamping and seeking work only in an editing session: started by the editor's own ▶, `active = started && player.currentTrackId == track.id` (the notification's "next" can still switch tracks).
+- `PlayerState.playFromStart(trackId): Boolean` — seek to the track inside the current queue; not in the queue → message, the queue is never replaced.
+- The track **pauses at its end** instead of moving on: ExoPlayer's `pauseAtEndOfMediaItems`, reachable only in the service → new custom session command `SET_PAUSE_AT_END` (same pattern as `stopCommand`; allowed in `onConnect`, handled in `onCustomCommand`; argument `enabled` in a `Bundle`). Constants `PlaybackService.CMD_PAUSE_AT_END` / `ARG_ENABLED` are shared with `PlayerState.setPauseAtEnd(enabled)`. The service keeps the `ExoPlayer` in a field, no cast from `session.player`.
+- `DisposableEffect(started) { if (started) setPauseAtEnd(true); onDispose { setPauseAtEnd(false) } }` — derived from state, so it re-applies after recreation and resets on close. `DisposableEffect(Unit)` turns `fastPolling` on while the editor is open.
+- ▶ near the end (≤ 500 ms) seeks to 0 first: after the pause at the end, `play()` alone would move to the next item.
+- `EditorPlayerBar` (private composable, Synced tab only): `PlayerSeekBar` (drag) while active, ⏪ / ⏩ ∓5 s (`enabled = active`), ▶/⏸. New icons `ic_timer`, `ic_fast_rewind`, `ic_fast_forward`.
+
+### Added: cards and tap-to-stamp (stage 2C2)
+- `EditorLineCard` (private composable): `OutlinedCard` → stopwatch + time | `VerticalDivider` | text (`♪` for a pause) | ▶ (only for stamped lines). The card knows nothing about text or player: `onSelect`, `onStamp`, `onPlay` callbacks.
+- `List<EditorLine>.withTime(index, ms)` extension (`mapIndexed` + `copy`); out-of-range index changes nothing.
+- `PlayerState.currentPositionNow()` = `controller.currentPosition`: a stamp uses the exact position, not the polled one.
+- Active line (`activeIndex`, `rememberSaveable`): highlighted border (`BorderStroke(2.dp, primary)`), moves to the next line after a stamp, a tap on a card selects it; `LaunchedEffect(activeIndex)` scrolls so the just-stamped line stays visible on top. `listState` lives outside the tab `when`, so the scroll survives Plain ↔ Synced.
+
+### Bugs fixed during development
+- **`weight(1f)` on the top `Row`** of the editor stretched the bar over the whole screen: `weight` goes on the child that should take the free space (tabs in the `Row`, text field in the `Column`).
+- **`IconButton()` without `onClick`**, **`OutlinedTextField` without `value`/`onValueChange`**: required parameters.
+- **Two independent `if`s** (editor, then settings/tab) drew the editor on top of the "Now" screen: `else if`.
+- **`{ showLyrics != showLyrics }`**: a comparison, not an assignment — the toggle did nothing.
+- **Stamped pause serialized as `"[00:04.00] "`**: trailing space broke the round trip (caught by a test).
+- **`IconButton(R.drawable.x)` inside a `Button`**, **`formatLrcTime(position.toInt())`**: type mismatches.
+- **`setPauseAtEnd(true)` in `onClick`** would be lost after recreation (`onDispose` resets it, `started` stays true) → moved into `DisposableEffect(started)`.
+- **`OutlinedCard(...)` without a content lambda**, the `Row` placed after it instead of inside.
+
+### Known issues / next steps
+- **Rotation** recreates the Activity: `AppScaffold` state in `remember` is lost (back to the Queue tab, editor closed), and in landscape the square artwork covers the "Now" screen. Decided: lock portrait + `rememberSaveable` (see DECISIONS / Chat.md). Next session.
+- Stage C3: fine-tune a stamp ±100 ms, optional reaction-time lead.
+- Stage 3: save edited lyrics in Room; stage 4: LRCLIB search.
+- ✕ discards without asking ("Discard changes?" dialog later).

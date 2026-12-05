@@ -63,6 +63,42 @@ class LyricsEditorModelTest {
         assertEquals("[00:04.00]", editorLinesToText(listOf(EditorLine(4_000, ""))))
     }
 
+    @Test
+    fun `withTime stamps only the given line`() {
+        val lines = listOf(EditorLine(null, "A"), EditorLine(null, "B"), EditorLine(500, "C"))
+        val expected = listOf(EditorLine(null, "A"), EditorLine(12_340, "B"), EditorLine(500, "C"))
+        assertEquals(expected, lines.withTime(1, 12_340))
+    }
+
+    // Re-stamping a line replaces the old time
+    @Test
+    fun `withTime overwrites an existing stamp`() {
+        val lines = listOf(EditorLine(1_000, "A"))
+        assertEquals(listOf(EditorLine(2_000, "A")), lines.withTime(0, 2_000))
+    }
+
+    // The original list is not modified: a new list is returned (State must get a new value to recompose)
+    @Test
+    fun `withTime does not change the original list`() {
+        val lines = listOf(EditorLine(null, "A"))
+        lines.withTime(0, 1_000)
+        assertEquals(listOf(EditorLine(null, "A")), lines)
+    }
+
+    // Out-of-range index (e.g. stale activeIndex after editing in Plain) changes nothing instead of crashing
+    @Test
+    fun `withTime ignores an index out of range`() {
+        val lines = listOf(EditorLine(null, "A"))
+        assertEquals(lines, lines.withTime(5, 1_000))
+    }
+
+    // Stamp -> text -> lines keeps the time (truncated to centiseconds, the LRC precision)
+    @Test
+    fun `stamp survives the text round trip`() {
+        val text = editorLinesToText(listOf(EditorLine(null, "A")).withTime(0, 12_345))
+        assertEquals(listOf(EditorLine(12_340, "A")), textToEditorLines(text))
+    }
+
     // Main guarantee: switching Plain -> Synced -> Plain doesn't change the text
     @Test
     fun `text survives a round trip`() {

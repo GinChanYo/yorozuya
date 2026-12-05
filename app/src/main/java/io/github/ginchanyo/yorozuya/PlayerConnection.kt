@@ -51,7 +51,14 @@ class PlayerState(private val prefs: SharedPreferences) {
     var fastPolling by mutableStateOf(false)
 
     // Value is loaded from prefs on object creation, and saved in playQueue
-    var activeSource: QueueSource? by mutableStateOf(queueSourceFromPrefString(prefs.getString(KEY_ACTIVE_SOURCE, null)))
+    var activeSource: QueueSource? by mutableStateOf(
+        queueSourceFromPrefString(
+            prefs.getString(
+                KEY_ACTIVE_SOURCE,
+                null
+            )
+        )
+    )
 
     // Stores tracks id in the real player queue order
     var queueIds: List<Long> by mutableStateOf(emptyList())
@@ -178,6 +185,9 @@ class PlayerState(private val prefs: SharedPreferences) {
             bundleOf(PlaybackService.ARG_ENABLED to enabled)
         )
     }
+
+    // Exact position right now; "position" is polled and may be up to 100 ms old
+    fun currentPositionNow(): Long = controller?.currentPosition ?: position
 }
 
 // Compose convention: "rememberXxx()" - a composable that creates an object once, keeps it across recompositions
@@ -268,4 +278,5 @@ fun repeatModeName(mode: Int): String = when (mode) {
 }
 
 // "0 until n" - range 0..n-1; mapNotNull turns each index into the mediaId stored in playQueue. Elements with non-numeric mediaId are skipped
-fun readQueueIds(p: Player): List<Long> = (0 until p.mediaItemCount).mapNotNull { p.getMediaItemAt(it).mediaId.toLongOrNull() }
+fun readQueueIds(p: Player): List<Long> =
+    (0 until p.mediaItemCount).mapNotNull { p.getMediaItemAt(it).mediaId.toLongOrNull() }

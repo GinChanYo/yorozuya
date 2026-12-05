@@ -112,9 +112,21 @@ Sections:
 
 **Manual offset is saved per track, in Room.** Fine-tuning a sync takes effort, so it must survive restarts: table `lyrics_offsets(trackId, offsetMs)`, keyed like favorites, no row = 0 (setting 0 deletes the row). The database is the only source of truth — `AppScaffold` observes the current track's offset as a `Flow` and passes value + callback to the screen, the same pattern as favorites. `offsetMs > 0` = lyrics appear later; highlight and tap-to-seek both use `timeMs + offsetMs`. Controls (`−` / value / `+`, 100 ms) sit in the top row in lyrics mode. Not in the backup yet.
 
-**Built-in lyrics editor, not only an offset.** A single offset can't fix lyrics whose lines drift apart, are missing or are wrong, so the app gets a full editor (concept: `conceptArt/LyricsEditor.png`). A screen over the tabs, opened from the "Now" top row in lyrics mode, with ✕ / ✓ and two tabs. **Plain:** the whole text in one editable field — paste found lyrics, edit, Enter separates song lines; search, select all and paste at the bottom. **Synced:** one card per line (stopwatch + time, text, ▶ to play from it) and player controls at the bottom; while the song plays, a tap on a line's stopwatch stamps it with the current position. The tap-to-stamp workflow is borrowed from a lyrics app used before; the README credits the inspirations. The offset stays as the quick fix for lyrics that are only shifted as a whole. Model, storage and details: in progress.
+**Built-in lyrics editor, not only an offset.** A single offset can't fix lyrics whose lines drift apart, are missing or are wrong, so the app gets a full editor (concept: `conceptArt/LyricsEditor.png`). A screen over the tabs, opened from the "Now" top row in lyrics mode, with ✕ / ✓ and two tabs. **Plain:** the whole text in one editable field — paste found lyrics, edit, Enter separates song lines; search, select all and paste at the bottom. **Synced:** one card per line (stopwatch + time, text, ▶ to play from it) and player controls at the bottom; while the song plays, a tap on a line's stopwatch stamps it with the current position. The tap-to-stamp workflow is borrowed from a lyrics app used before; the README credits the inspirations. The offset stays as the quick fix for lyrics that are only shifted as a whole.
+
+**Editor model: the text is the only state.** Lines are `EditorLine(timeMs: Long?, text)` (`null` = not stamped yet), but they are never stored separately: `lines = remember(text) { textToEditorLines(text) }`, and a stamp writes the whole text back (`editorLinesToText`). Two states (text + list) synced on tab switch would invite bugs and need a custom `Saver` to survive rotation; the cost is re-parsing a few dozen lines per stamp and ms truncated to centiseconds — LRC's own precision. Metadata tags are dropped, blank lines in the middle are instrumental pauses (stamped like lines).
+
+**The editor drives playback itself.** Stamping and seeking are inactive until the edited track is started from the editor's own ▶ (seek inside the current queue; if the track isn't there, a message — the user's queue is never replaced). While the session runs the track **pauses at its end** instead of moving on: `pauseAtEndOfMediaItems` exists only on the service's ExoPlayer, so the UI sets it through a custom session command (same mechanism as the notification's Close button). No repeat mode: it would change a visible user setting. The notification's "next" can still switch tracks, so the session is active only while the playing track is the edited one. Stamps read the exact `controller.currentPosition`, not the polled value.
+
+**Storage (planned, stage 3):** a Room table of user lyrics, checked before LRCLIB and the cache; saving bakes the offset into the times and resets it. Export to `.lrc` / embedding later.
 
 **Pure logic gets unit tests.** Parsing (`parseSyncedLyrics`) has no Android dependencies, so it is tested with JUnit in `src/test` on the JVM, without a device.
+
+### Portrait only; navigation state survives recreation
+
+*Decided 2026-12-06, to be implemented next session.*
+
+Rotation recreates the Activity. The "Now" layout (full-width square artwork) doesn't fit landscape, and a landscape layout isn't worth it for a phone music player now, so `MainActivity` is locked to portrait (`android:screenOrientation="portrait"`). Android 16+ ignores this on large screens (≥ 600 dp, `targetSdk` 37) — a landscape layout would be needed for tablets. Recreation also happens without rotation (system dark mode, font size, language, split screen), so the navigation state in `AppScaffold` (`currentTab`, `showSettings`, `showLyrics`, open editor) goes into `rememberSaveable`; the open editor is saved as a track **id** (a `Track` doesn't fit in a `Bundle`) and looked up in `allTracks`.
 
 ### Version name between releases
 
@@ -191,6 +203,10 @@ Not in any list:
 * ✅ Background from the artwork: None / Color (Palette) / Blur, in Settings → Appearance
 * ✅ Manual lyrics offset adjustment, saved per track (see "Manual offset is saved per track, in Room")
 * Lyrics editor: Plain + Synced tabs, tap-to-stamp, edited lyrics saved locally (see "Built-in lyrics editor, not only an offset")
+  * ✅ Stage 1: screen over the tabs, Plain tab (2026-12-05)
+  * ✅ Stage 2: model + tests, Synced tab with cards, tap-to-stamp, editor player bar (2026-12-06)
+  * Stage 2 polish: fine-tune a stamp ±100 ms, reaction-time lead
+  * Stage 3: save in Room · Stage 4: LRCLIB search
 
 ## Version 0.4 — metadata fixing and online cover art
 
