@@ -81,6 +81,10 @@ class MainActivity : ComponentActivity() {
 fun AppScaffold(themeSettings: ThemeSettings) {
     var currentTab by remember { mutableStateOf(Tab.QUEUE) }
     var showSettings by remember { mutableStateOf(false) }
+    // Track whose lyrics are being edited; null = editor closed
+    var lyricsEditorTrack by remember { mutableStateOf<Track?>(null) }
+    // Hoisted so it survives leaving the Now tab / opening the editor
+    var showLyrics by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // All playback state and controls live in PlayerState (PlayerConnection.kt); here only read fields and call methods
     val player = rememberPlayerState()
@@ -140,15 +144,15 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // tracks is recomputed only when one of the keys changes (library loaded, selection, subfolders option),
     // not on every recomposition (e.g. each position poll)
     val library = rememberLibraryFilter()
-    val tracks = remember(allTracks, library.selectedPaths, library.includeSubfolders){
+    val tracks = remember(allTracks, library.selectedPaths, library.includeSubfolders) {
         library.filter(allTracks)
     }
-    var actionTrack by remember {mutableStateOf<Track?>(null)}
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
     // Searched in allTracks, not filtered tracks: the playing song must show even if it's outside selected folders
     val currentTrack = allTracks.firstOrNull { it.id == player.currentTrackId }
 
     val favoriteDao = remember { YorozuyaDatabase.get(context).favoriteDao() }
-    val favoriteIds by remember { favoriteDao.observeIds()}.collectAsState(initial = emptyList())
+    val favoriteIds by remember { favoriteDao.observeIds() }.collectAsState(initial = emptyList())
 
     val lyricsOffsetDao = remember { YorozuyaDatabase.get(context).lyricsOffsetDao() }
     // Lyrics offset of the playing track, null = no row (offset 0).
@@ -224,11 +228,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     }
 
     val queueTracks = remember(tracksById, player.queueIds) {
-        player.queueIds.mapNotNull {tracksById[it]}
+        player.queueIds.mapNotNull { tracksById[it] }
     }
 
 
-    var queueTabSource by remember {mutableStateOf<QueueSource>(player.activeSource ?: QueueSource.Library)}
+    var queueTabSource by remember { mutableStateOf<QueueSource>(player.activeSource ?: QueueSource.Library) }
 
     val queueSourceIds by remember(queueTabSource) {
         when (val target = queueTabSource) {
@@ -238,14 +242,19 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }.collectAsState(initial = emptyList())
 
-    val queueSourceTracks = remember(queueTabSource, tracks, queueSourceIds, tracksById){
+    val queueSourceTracks = remember(queueTabSource, tracks, queueSourceIds, tracksById) {
         if (queueTabSource == QueueSource.Library) tracks
         else queueSourceIds.mapNotNull { tracksById[it] }
     }
 
-    val queueTabTracks = if ( player.activeSource == queueTabSource ) queueTracks else queueSourceTracks
+    val queueTabTracks = if (player.activeSource == queueTabSource) queueTracks else queueSourceTracks
 
-    val queueSources = remember(playlists){ listOf(QueueSource.Library to "All songs", QueueSource.Favorites to "Favorites") + playlists.map {QueueSource.Playlist(it.id) to it.name}}
+    val queueSources = remember(playlists) {
+        listOf(
+            QueueSource.Library to "All songs",
+            QueueSource.Favorites to "Favorites"
+        ) + playlists.map { QueueSource.Playlist(it.id) to it.name }
+    }
 
     // Scroll list to the playing track. Now effect restarts when show queue changes, not only when tracks are loaded
     // (on app return currentTrackId may arrive before the list, then index would be -1 and nothing would scroll).
@@ -307,7 +316,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     stream.use { it.write(text.toByteArray()) }
                 }
                 showMessage("Backup saved")
-            } catch (e: CancellationException){
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 showMessage("Backup failed: ${e.message}")
@@ -335,7 +344,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         // SnackbarHost's trailing lambda is called for each message; data.visuals.message - the text given to showSnackbar.
         // Scaffold places the host above bottomBar and centers it horizontally
         snackbarHost = {
-            SnackbarHost(snackbarHostState){data ->
+            SnackbarHost(snackbarHostState) { data ->
                 // No width modifier - Surface is only as wide as its text, that's what makes it small.
                 // RoundedCornerShape(50) - 50 percent of the height, fully round ends (4.dp would be a fixed radius).
                 // inverseSurface/inverseOnSurface - same colors the default Snackbar uses (dark bubble in light theme).
@@ -355,60 +364,72 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             }
         },
         // Column - mini player stacked above the navigation bar. Scaffold measures the whole bottomBar,
-        // so innerPadding grows by the bar's height automatically and screens need no manual bottom padding
+        // so innerPadding grows by the bar's height automatically and screens need no manual bottom padding.
+        // Hidden while the lyrics editor is open: a tab tap would drop edits
         bottomBar = {
-            Column {
-                // Hidden on the "Now" tab: that screen already shows the same controls
-                if (currentTrack != null && currentTab != Tab.NOW_PLAYING) {
-                    NowPlayingBar(
-                        track = currentTrack,
-                        isPlaying = player.isPlaying,
-                        onPreviousClick = { player.previous() },
-                        onNextClick = { player.next() },
-                        onPlayPauseClick = { player.togglePlayPause() },
-                        onClick = { currentTab = Tab.NOW_PLAYING },
-                        player = player
-                    )
-                }
-                // Default height is 80dp. NavigationBar adds the system gesture bar inset inside its own height,
-                // so a plain height(68.dp) would squeeze the icons - add the inset on top.
-                // asPaddingValues() turns insets into dp paddings; calculateBottomPadding() - the bottom one
-                NavigationBar(
-                    modifier = Modifier.height(
-                        68.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    )
-                ) {
-                    // entries - list of all enum values in declaration order (like Enum.GetValues in C#)
-                    Tab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentTab == tab,
-                            onClick = {currentTab = tab; showSettings = false},
-                            // painterResource - loads the vector drawable by its id; Icon tints it with the theme color
-                            // (selected/unselected colors come from NavigationBarItem)
-                            icon = {
-                                Icon(
-                                    painter = painterResource(tab.icon),
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = null
+            if (lyricsEditorTrack == null) {
+                Column {
+                    // Hidden on the "Now" tab: that screen already shows the same controls
+                    if (currentTrack != null && currentTab != Tab.NOW_PLAYING) {
+                        NowPlayingBar(
+                            track = currentTrack,
+                            isPlaying = player.isPlaying,
+                            onPreviousClick = { player.previous() },
+                            onNextClick = { player.next() },
+                            onPlayPauseClick = { player.togglePlayPause() },
+                            onClick = { currentTab = Tab.NOW_PLAYING },
+                            player = player
                         )
+                    }
+                    // Default height is 80dp. NavigationBar adds the system gesture bar inset inside its own height,
+                    // so a plain height(68.dp) would squeeze the icons - add the inset on top.
+                    // asPaddingValues() turns insets into dp paddings; calculateBottomPadding() - the bottom one
+                    NavigationBar(
+                        modifier = Modifier.height(
+                            68.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        )
+                    ) {
+                        // entries - list of all enum values in declaration order (like Enum.GetValues in C#)
+                        Tab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab; showSettings = false },
+                                // painterResource - loads the vector drawable by its id; Icon tints it with the theme color
+                                // (selected/unselected colors come from NavigationBarItem)
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(tab.icon),
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = null
+                            )
+                        }
                     }
                 }
             }
         }
-    ){ innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)){
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding)) {
+            val editing = lyricsEditorTrack
+            if (editing != null) LyricsEditorScreen(
+                track = editing,
+                initialText = when (val r = LyricsCache.get(editing.id)) {
+                    is LyricsResult.Found -> r.synced ?: r.plain ?: "";
+                    else -> ""
+                },
+                onClose = { lyricsEditorTrack = null }
+            )
             // Only the selected tab's screen is in composition; when is exhaustive over the enum, so no else needed
             // Instead of the tab, settings screen can be shown
-            if (showSettings) SettingsScreen(
+            else if (showSettings) SettingsScreen(
                 onBack = { showSettings = false },
                 onImport = { importLauncher.launch(arrayOf("application/json")) },
                 onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.json") },
                 themeSettings = themeSettings,
                 stats = libraryStats
             )
-            else when (currentTab){
+            else when (currentTab) {
                 Tab.QUEUE -> QueueScreen(
                     player = player,
                     tracks = queueTabTracks,
@@ -418,9 +439,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     hasPermission = hasPermission,
                     listState = listState,
                     showMessage = showMessage,
-                    onTrackLongClick = { actionTrack = it},
-                    onSettingsClick = {showSettings = true}
+                    onTrackLongClick = { actionTrack = it },
+                    onSettingsClick = { showSettings = true }
                 )
+
                 Tab.NOW_PLAYING -> NowPlayingScreen(
                     player = player,
                     track = currentTrack,
@@ -428,9 +450,13 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     isFavorite = isCurrentFavorite,
                     offsetMs = lyricsOffset ?: 0L,
                     onOffsetChange = onLyricsOffsetChange,
+                    onEditLyrics = { lyricsEditorTrack = currentTrack },
+                    showLyrics = showLyrics,
+                    onToggleLyrics = { showLyrics = !showLyrics },
                     background = themeSettings.nowBackground,
-                    onToggleFavorite = {currentTrack?.let {toggleFavorite(it.id)}}
+                    onToggleFavorite = { currentTrack?.let { toggleFavorite(it.id) } }
                 )
+
                 Tab.PLAYLISTS -> when (val target = openedList) {
                     null -> PlaylistsScreen(
                         playlists = playlists,
@@ -451,7 +477,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                             is PlaylistTarget.Custom -> playlists.firstOrNull { it.id == target.id }?.name ?: ""
                         },
                         tracks = openedTracks,
-                        source = when (target){
+                        source = when (target) {
                             PlaylistTarget.Favorites -> QueueSource.Favorites
                             is PlaylistTarget.Custom -> QueueSource.Playlist(target.id)
                         },
@@ -464,32 +490,33 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                                     playlistDao.deletePlaylist(target.id)
                                     val deleted = QueueSource.Playlist(target.id)
                                     player.forgetSource(deleted)
-                                    if (queueTabSource == deleted){
+                                    if (queueTabSource == deleted) {
                                         queueTabSource = QueueSource.Library
                                     }
                                     openedList = null
                                 }
                             }
                         } else null,
-                        onRemoveTrack = {track ->
-                            scope.launch{
-                                when (target){
+                        onRemoveTrack = { track ->
+                            scope.launch {
+                                when (target) {
                                     PlaylistTarget.Favorites -> favoriteDao.remove(track.id)
                                     is PlaylistTarget.Custom -> playlistDao.removeTrack(target.id, track.id)
                                 }
                                 showMessage("Removed \"${track.title}\"")
                             }
                         },
-                        onRename = if (target is PlaylistTarget.Custom){
-                            { newName -> scope.launch {playlistDao.rename(target.id, newName)}}
-                        }else null,
+                        onRename = if (target is PlaylistTarget.Custom) {
+                            { newName -> scope.launch { playlistDao.rename(target.id, newName) } }
+                        } else null,
                         // when over the sealed interface: every list type is covered, so the result is never null
-                        onReorder = when (target){
+                        onReorder = when (target) {
                             PlaylistTarget.Favorites -> { ids -> scope.launch { favoriteDao.reorder(ids) } }
-                            is PlaylistTarget.Custom -> { ids -> scope.launch {playlistDao.reorder(target.id, ids)}}
+                            is PlaylistTarget.Custom -> { ids -> scope.launch { playlistDao.reorder(target.id, ids) } }
                         }
                     )
                 }
+
                 Tab.STORAGE -> FoldersScreen(allTracks = allTracks, library = library)
                 Tab.DOWNLOADER -> Placeholder("Get")
             }
@@ -518,11 +545,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
 // Temporary screen for tabs that aren't implemented yet
 @Composable
-fun Placeholder(name: String){
+fun Placeholder(name: String) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
-    ){
+    ) {
         Text("$name - in development")
     }
 }

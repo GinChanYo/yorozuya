@@ -59,6 +59,9 @@ fun NowPlayingScreen(
     onToggleFavorite: () -> Unit,
     offsetMs: Long,
     onOffsetChange: (Long) -> Unit,
+    onEditLyrics: () -> Unit,
+    showLyrics: Boolean,
+    onToggleLyrics: () -> Unit,
     background: NowBackground,
     modifier: Modifier = Modifier
 ) {
@@ -74,7 +77,6 @@ fun NowPlayingScreen(
     val artwork = rememberArtwork(track.uri)
     // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
     val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR })
-    var showLyrics by remember { mutableStateOf(false) }
     // Poll the position faster while lyrics are shown, so the highlight doesn't lag behind.
     // DisposableEffect, not LaunchedEffect: onDispose resets the flag when the screen leaves composition
     // (tab switch), otherwise fast polling would stay on forever
@@ -113,8 +115,11 @@ fun NowPlayingScreen(
         // Smart cast: after "!= null" artworkColor/artwork are non-null inside their branch
         when (background) {
             NowBackground.COLOR -> if (artworkColor != null) {
-                Box(Modifier.matchParentSize().background(artworkColor))
+                Box(Modifier
+                    .matchParentSize()
+                    .background(artworkColor))
             }
+
             NowBackground.BLUR -> if (artwork != null) {
                 Image(
                     bitmap = artwork,
@@ -125,6 +130,7 @@ fun NowPlayingScreen(
                         .blur(40.dp)
                 )
             }
+
             NowBackground.NONE -> {}
         }
 
@@ -143,9 +149,19 @@ fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         )
         {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                // TODO: more text options in lyrics mode (alignment, font, size, sync editor)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // TODO: more text options in lyrics mode (alignment, font, size)
                 if (showLyrics) {
+                    IconButton(onClick = onEditLyrics) {
+                        Icon(
+                            painterResource(R.drawable.ic_edit),
+                            contentDescription = "Edit lyrics"
+                        )
+                    }
                     // Offset controls: -/+ by 100 ms, tap on the value resets it to 0
                     IconButton(onClick = { onOffsetChange(offsetMs - 100) }) {
                         Icon(
@@ -168,7 +184,7 @@ fun NowPlayingScreen(
                     }
                 }
                 IconButton(
-                    onClick = { showLyrics = !showLyrics }
+                    onClick = onToggleLyrics
                 ) {
                     Icon(
                         painterResource(R.drawable.ic_lyrics),
@@ -199,7 +215,7 @@ fun NowPlayingScreen(
                         // aspectRatio(1f) - height = width
                         .aspectRatio(1f)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { showLyrics = !showLyrics },
+                        .clickable(onClick = onToggleLyrics),
                     contentAlignment = Alignment.Center
                 ) {
                     if (artwork != null) {
