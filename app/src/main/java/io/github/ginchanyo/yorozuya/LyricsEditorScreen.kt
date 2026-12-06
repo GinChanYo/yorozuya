@@ -1,12 +1,15 @@
 package io.github.ginchanyo.yorozuya
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,13 +36,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+
+// A normal .lrc file is a few KB; anything above this is surely not lyrics
+private const val MAX_LRC_BYTES = 1_000_000L
 
 @Composable
 fun LyricsEditorScreen(
@@ -65,6 +78,44 @@ fun LyricsEditorScreen(
     // The next awaited line
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
     var adjustIndex: Int? by rememberSaveable { mutableStateOf(null) }
+    // Search, paste, open file and clear all swap the whole text: old line indexes would point at other lines
+    val replaceText: (String) -> Unit = { new ->
+        text = new
+        activeIndex = 0
+        adjustIndex = null
+    }
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // System file picker for .lrc files; lives here because only the editor uses it.
+    // The lambda gets the chosen file's Uri, or null if the picker was cancelled
+    val lrcLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                // Disk work off the main thread
+                val loaded = withContext(Dispatchers.IO) {
+                    // "*/*" lets the user pick any file: refuse big ones (an mp3) before reading them as text.
+                    // A normal .lrc is a few KB
+                    val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    if (size > MAX_LRC_BYTES) error("File is too large")
+                    val stream = context.contentResolver.openInputStream(uri) ?: error("Can't open file")
+                    // UTF-8 only: old Shift-JIS/GBK files come out garbled
+                    stream.bufferedReader().use { it.readText() }
+                }
+                replaceText(loaded)
+            } catch (e: CancellationException) {
+                // Never swallow cancellation, the coroutine must be able to stop
+                throw e
+            } catch (e: Exception) {
+                showMessage("Can't open file: ${e.message}")
+            }
+        }
+    }
+
     // Kept outside the tab "when": inside the Synced branch it would leave composition on switching
     // to Plain and the scroll position would reset. LaunchedEffect(activeIndex) below also uses it
     val listState = rememberLazyListState()
@@ -136,6 +187,34 @@ fun LyricsEditorScreen(
                             contentDescription = "Search lyrics"
                         )
                     }
+                    IconButton(onClick = {
+                        // getClipEntry is a suspend function, so it runs in a coroutine started from onClick
+                        scope.launch {
+                            val pasted = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()
+                            if (pasted.isNullOrBlank()) showMessage("Clipboard is empty")
+                            else replaceText(pasted)
+                        }
+                    }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_content_paste),
+                            contentDescription = "Paste from clipboard"
+                        )
+                    }
+                    // .lrc has no standard MIME type, so any file is allowed
+                    IconButton(onClick = { lrcLauncher.launch(arrayOf("*/*")) }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_folder_open),
+                            contentDescription = "Open .lrc file"
+                        )
+                    }
+                    // Clear sits on the far right, away from the other buttons, so it's harder to hit by accident
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { replaceText("") }, enabled = text.isNotEmpty()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_clear_all),
+                            contentDescription = "Clear"
+                        )
+                    }
                 }
             }
 
@@ -190,10 +269,8 @@ fun LyricsEditorScreen(
             initialQuery = listOfNotNull(track.title, track.artist).joinToString(" "),
             trackDurationMs = track.duration,
             onPick = { picked ->
-                text = picked
+                replaceText(picked)
                 showSearch = false
-                activeIndex = 0
-                adjustIndex = null
             },
             onDismiss = { showSearch = false }
         )
