@@ -66,6 +66,9 @@ object LyricsCache {
         }
         cache[trackId] = result
     }
+    fun remove(trackId: Long) {
+        cache.remove(trackId)
+    }
 }
 
 // Loads lyrics from LRCLIB by name, artist, duration and (optionally) album

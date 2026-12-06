@@ -156,6 +156,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     val favoriteDao = remember { YorozuyaDatabase.get(context).favoriteDao() }
     val favoriteIds by remember { favoriteDao.observeIds() }.collectAsState(initial = emptyList())
 
+    val userLyricsDao = remember { YorozuyaDatabase.get(context).userLyricsDao() }
     val lyricsOffsetDao = remember { YorozuyaDatabase.get(context).lyricsOffsetDao() }
     // Lyrics offset of the playing track, null = no row (offset 0).
     // Keyed by the track id: without the key the Flow of the first track would stay subscribed forever.
@@ -185,6 +186,22 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             } else {
                 lyricsOffsetDao.set(LyricsOffsetEntity(id, value))
             }
+        }
+    }
+
+    val onLyricsSave: (String) -> Unit = { text ->
+        scope.launch {
+            val id = lyricsEditorTrackId ?: return@launch
+            val found = editorTextToFound(text)
+            if (found == null) {
+                userLyricsDao.remove(id)
+                LyricsCache.remove(id)
+            } else {
+                userLyricsDao.set(UserLyricsEntity(id, found.plain, found.synced))
+                LyricsCache.put(id, found)
+            }
+            lyricsOffsetDao.remove(id)
+            lyricsEditorTrackId = null
         }
     }
 
@@ -414,16 +431,31 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            if (lyricsEditorTrack != null) LyricsEditorScreen(
-                track = lyricsEditorTrack,
-                initialText = when (val r = LyricsCache.get(lyricsEditorTrack.id)) {
-                    is LyricsResult.Found -> r.synced ?: r.plain ?: "";
+            if (lyricsEditorTrack != null) {
+                val rawText = when (val r = LyricsCache.get(lyricsEditorTrack.id)) {
+                    is LyricsResult.Found -> r.synced ?: r.plain ?: ""
                     else -> ""
-                },
-                player = player,
-                showMessage = showMessage,
-                onClose = { lyricsEditorTrackId = null }
-            )
+                }
+
+                // Bake the offset into the times so the editor shows what is heard. lyricsOffset belongs to
+                // the playing track, which is the edited one when the editor opens; after recreation
+                // rememberSaveable keeps its own text and ignores initialText
+                val offset = lyricsOffset ?: 0L
+                val initialText = if (offset != 0L) {
+                    editorLinesToText(textToEditorLines(rawText).shifted(offset))
+                } else {
+                    rawText
+                }
+
+                LyricsEditorScreen(
+                    track = lyricsEditorTrack,
+                    initialText = initialText,
+                    player = player,
+                    showMessage = showMessage,
+                    onClose = { lyricsEditorTrackId = null },
+                    onSave = onLyricsSave
+                )
+            }
             // Only the selected tab's screen is in composition; when is exhaustive over the enum, so no else needed
             // Instead of the tab, settings screen can be shown
             else if (showSettings) SettingsScreen(

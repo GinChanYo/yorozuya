@@ -41,3 +41,19 @@ fun editorLinesToText(lines: List<EditorLine>): String {
 fun List<EditorLine>.withTime(index: Int, ms: Long): List<EditorLine> {
     return mapIndexed { i, line -> if (i == index) line.copy(timeMs = ms) else line }
 }
+
+fun List<EditorLine>.shifted(deltaMs: Long): List<EditorLine> {
+    return map { it.copy(timeMs = it.timeMs?.let { (it + deltaMs).coerceAtLeast(0L) }) }
+}
+
+fun editorTextToFound(text: String): LyricsResult.Found? {
+    val lines = textToEditorLines(text)
+    if (lines.isEmpty()) return null
+
+    val normalized = editorLinesToText(lines)
+    return if (lines.any { it.timeMs != null }) {
+        LyricsResult.Found(plain = null, synced = normalized)
+    } else {
+        LyricsResult.Found(plain = normalized, synced = null)
+    }
+}

@@ -111,4 +111,51 @@ class LyricsEditorModelTest {
         """.trimIndent()
         assertEquals(text, editorLinesToText(textToEditorLines(text)))
     }
+
+    @Test
+    fun `shifted shifts stamped lines, clamps at zero, and keeps unstamped lines`() {
+        val lines = listOf(
+            EditorLine(1_000, "First"),
+            EditorLine(null, "Unstamped"),
+            EditorLine(500, "Second")
+        )
+
+        val shiftedForward = listOf(
+            EditorLine(1_500, "First"),
+            EditorLine(null, "Unstamped"),
+            EditorLine(1_000, "Second")
+        )
+        assertEquals(shiftedForward, lines.shifted(500))
+
+        val shiftedBackward = listOf(
+            EditorLine(200, "First"),
+            EditorLine(null, "Unstamped"),
+            EditorLine(0, "Second")
+        )
+        assertEquals(shiftedBackward, lines.shifted(-800))
+    }
+
+    @Test
+    fun `editorTextToFound returns null for empty or whitespace text`() {
+        assertEquals(null, editorTextToFound(""))
+        assertEquals(null, editorTextToFound("   \n\n  \t  "))
+    }
+
+    @Test
+    fun `editorTextToFound returns plain when no lines are stamped`() {
+        val result = editorTextToFound("First line\nSecond line\n\n")
+        assertEquals(
+            LyricsResult.Found(plain = "First line\nSecond line", synced = null),
+            result
+        )
+    }
+
+    @Test
+    fun `editorTextToFound returns synced when at least one line is stamped`() {
+        val result = editorTextToFound("First line\n[00:05.00] Second line")
+        assertEquals(
+            LyricsResult.Found(plain = null, synced = "First line\n[00:05.00] Second line"),
+            result
+        )
+    }
 }

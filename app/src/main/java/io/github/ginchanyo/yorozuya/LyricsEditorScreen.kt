@@ -46,6 +46,7 @@ fun LyricsEditorScreen(
     initialText: String,
     player: PlayerState,
     showMessage: (String) -> Unit,
+    onSave: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -106,7 +107,7 @@ fun LyricsEditorScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                 ) { Text("Synced") }
             }
-            IconButton(onClose) {
+            IconButton(onClick = { onSave(text) }) {
                 Icon(painterResource(R.drawable.ic_check), contentDescription = "Apply")
             }
         }
