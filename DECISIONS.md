@@ -138,6 +138,12 @@ Rotation recreates the Activity. The "Now" layout (full-width square artwork) do
 
 `versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.2.0-dev"`; the tag `v0.1.0` was set at the end of 0.1). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
 
+### A version is one theme; leftovers move on
+
+*Decided 2026-12-06.* Versions kept growing because new work was added to the current one, so none of them closed. Now each version has **one theme** and closes when that theme works; optional items move to the next version instead of blocking the release. Unplanned work done along the way goes to "Done beyond the plan" of the version in progress. Ideas without a version stay in IDEAS.md; an idea that gets a version is marked there with `→ X.Y`. There is no "Postponed" list any more.
+
+0.2 and 0.3 were developed in parallel (lyrics while 0.2 was still open), so the `v0.2.0` tag will already contain the lyrics; 0.3 follows right after.
+
 ### GPLv3
 
 A consequence of using certain libraries. Matches the desired outcome: open source, forks allowed, but must remain open.
@@ -172,23 +178,38 @@ Not in any list, came up along the way:
 * Bottom navigation with five tabs; "Now" tab with full controls
 * Embedded cover art in the list, mini player and "Now" tab (step 1 of "Album art search order")
 
-## Version 0.2 — library and cover art (in progress)
+## Roadmap (2026-12-06)
 
-The order shifted: cover art (planned for 0.3) was started right after 0.1, so it is finished first, together with what the library still lacks.
+| Version | Theme |
+|---|---|
+| 0.1 ✅ | Player basics |
+| 0.2 | Library, lists, settings |
+| 0.3 | Synchronized lyrics |
+| 0.4 | Metadata and cover art |
+| 0.5 | Lyrics: language and look |
+| 0.6 | Managing the music |
+| 0.7 | YouTube downloading |
+| 1.0 | First real release |
+
+## Version 0.2 — library, lists, settings (closing)
+
+Started as "library and cover art"; cover art beyond the embedded picture moved to 0.4, where the rest of the artwork work is.
 
 * ✅ Embedded cover art
 * ✅ "Folders" tab
-* `cover.jpg` / `folder.jpg` fallback (step 2 of "Album art search order")
-* Coil 3 for loading and caching artwork (now every row re-reads its cover after scrolling back)
+* ✅ Position polling stops while paused (2026-12-06)
+* `loadTracks` off the main thread
+* Hint when the folder filter leaves nothing
+* `STATE_ENDED` after the last track: what the player shows and does when the queue ends
 * Title/artist/artwork in the notification for untagged files (`MediaMetadata` on `MediaItem`)
-* Open issues from DevLog: empty filter result hint, ✅ poll loop runs while paused (2026-12-06), `STATE_ENDED` after the last track, `loadTracks` on the main thread
 
 ### Done beyond the plan
 
-From "Postponed" and IDEAS.md:
+From IDEAS.md and the old "Postponed" list:
 
-* Favorites and playlists on the "Lists" tab (Room came earlier than 0.4): create, rename, delete, add/remove tracks, track counts, drag-and-drop order
+* Favorites and playlists on the "Lists" tab (Room came earlier than planned): create, rename, delete, add/remove tracks, track counts, drag-and-drop order
 * Backup and restore of Favorites and playlists (IDEAS #12, see "Backup: what is saved and how tracks are found again")
+* Settings screen over the tabs: Appearance, Backup, Library statistics, About (see "Settings: a screen over the tabs")
 
 Not in any list:
 
@@ -198,9 +219,8 @@ Not in any list:
 * Vector icons instead of emoji in player controls
 * Shuffle that reorders the visible queue, original order restored on "off" and after a restart (see "Shuffle reorders the real queue")
 * Queue tab dropdown: All songs / Favorites / playlists, playing list shows the real queue, others dimmed, the playing list remembered after a restart (see "Queue tab: one list at a time")
-* Settings screen over the tabs: Appearance, Backup, Library statistics, About (see "Settings: a screen over the tabs")
 
-## Version 0.3 — synchronized lyrics
+## Version 0.3 — synchronized lyrics (almost done)
 
 * ✅ LRCLIB search, in-memory cache (see "Lyrics: plain OkHttp, state on the Now screen")
 * ✅ Lyrics shown instead of the cover (tap or top-row button), "Now" layout after the concept art
@@ -214,16 +234,52 @@ Not in any list:
   * ✅ Stage 2 polish: fine-tune a stamp ±100 ms (reaction-time lead not needed, tested) (2026-12-06)
   * ✅ Stage 3: save in Room, offset baked in, Now reads user lyrics first (2026-12-06)
   * ✅ Stage 4: LRCLIB search dialog, paste, open `.lrc`, clear (2026-12-06)
-* ✅ Portrait lock + navigation state in `rememberSaveable` (2026-12-06)
-* ✅ Keyboard no longer covers the editor text (`imePadding`) (2026-12-06)
+  * "Discard changes?" dialog on ✕ / back when the text changed
+  * Warning on ✓ about unstamped lines in synced lyrics
+  * Export `.lrc` (`CreateDocument`, `[ti:]`/`[ar:]`/`[al:]` from the track tags)
+* User lyrics and offsets in the backup (by `relativePath` + `fileName`, like favorites)
+* Pause lyrics auto-scroll while the user drags the list
 * ✅ Polish: offset buttons only for synced lyrics, blank LRCLIB fields treated as missing, animated Color background (2026-12-06)
 
-## Version 0.4 — metadata fixing and online cover art
+### Done beyond the plan
 
-* Room override table (see "Override table instead of rewriting tags"); also improves LRCLIB matches
+* ✅ Portrait lock + navigation state in `rememberSaveable` (2026-12-06)
+* ✅ Keyboard no longer covers the editor text (`imePadding`) (2026-12-06)
+
+## Version 0.4 — metadata and cover art
+
+Everything about fetching what a file lacks and remembering it.
+
+* Room override table, "Edit tags" (see "Override table instead of rewriting tags"); also improves LRCLIB matches
+* Coil 3 for loading and caching artwork (now every row re-reads its cover after scrolling back)
+* `cover.jpg` / `folder.jpg` fallback (step 2 of "Album art search order")
 * Online cover art: MusicBrainz → Cover Art Archive (step 3 of "Album art search order")
+* "Fetch all" button on the "Now" tab: artwork and lyrics for the current track in one tap (IDEAS #15)
+* Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16)
+* Revisit `NotFound` caching together with the override table
 
-## Postponed
+## Version 0.5 — lyrics: language and look
 
-* YouTube downloading (0.5) — "Get" tab stays a placeholder until then
-* Settings screen — ✅ done (Appearance, Backup, Library, About); listening statistics → IDEAS.md #13
+* Translation of lyrics, optionally saved locally (IDEAS #10)
+* Romaji for non-Latin lyrics with an offline tool, e.g. Kuromoji (IDEAS #7)
+* Text options row in lyrics mode: alignment, font, size
+* Embed lyrics into the audio file (IDEAS #8)
+* Find a sidecar `.lrc` next to the audio file automatically
+* Encodings besides UTF-8 for `.lrc` files (Shift-JIS, GBK)
+
+## Version 0.6 — managing the music
+
+* More queue filtering methods (IDEAS #1)
+* Play a folder as its own queue (IDEAS #3)
+* Customizable navigation bar (IDEAS #9)
+* Listening statistics: hours listened, most played tracks/artists (IDEAS #13)
+
+## Version 0.7 — YouTube downloading
+
+* "Get" tab (a placeholder until then), yt-dlp (see "yt-dlp instead of NewPipeExtractor"), original format kept, share via `ACTION_SEND`
+
+## Version 1.0 — first real release
+
+* First-run onboarding: permission, "where is your music" (folder filter), short skippable tour (IDEAS #6)
+* Achievements, built on the listening statistics (IDEAS #11)
+* General polish, publishing (F-Droid / GitHub Releases)
