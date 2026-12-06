@@ -61,6 +61,8 @@ fun LyricsEditorScreen(
     val active = started && player.currentTrackId == track.id
     // The next awaited line
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
+    // Kept outside the tab "when": inside the Synced branch it would leave composition on switching
+    // to Plain and the scroll position would reset. LaunchedEffect(activeIndex) below also uses it
     val listState = rememberLazyListState()
     // Key Unit - runs once when the editor appears, onDispose when it leaves
     DisposableEffect(Unit) {

@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -79,12 +80,13 @@ class MainActivity : ComponentActivity() {
 // only inside them is lost; anything kept here survives tab switches
 @Composable
 fun AppScaffold(themeSettings: ThemeSettings) {
-    var currentTab by remember { mutableStateOf(Tab.QUEUE) }
-    var showSettings by remember { mutableStateOf(false) }
-    // Track whose lyrics are being edited; null = editor closed
-    var lyricsEditorTrack by remember { mutableStateOf<Track?>(null) }
+    var currentTab by rememberSaveable { mutableStateOf(Tab.QUEUE) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    // ID of the track whose lyrics are being edited; null = editor closed.
+    // An id, not Track: rememberSaveable can keep only what fits in a Bundle
+    var lyricsEditorTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Hoisted so it survives leaving the Now tab / opening the editor
-    var showLyrics by remember { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     // All playback state and controls live in PlayerState (PlayerConnection.kt); here only read fields and call methods
     val player = rememberPlayerState()
@@ -199,6 +201,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     }.collectAsState(initial = emptyList())
 
     val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
+    val lyricsEditorTrack = lyricsEditorTrackId?.let { tracksById[it] }
     // Counts show only tracks present in the library. Rows with missing ids stay in the database on purpose:
     // put the SD card back or rename the file back, and they work again
     val playlistTracks by remember { playlistDao.observeAllTracks() }.collectAsState(initial = emptyList())
@@ -367,7 +370,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         // so innerPadding grows by the bar's height automatically and screens need no manual bottom padding.
         // Hidden while the lyrics editor is open: a tab tap would drop edits
         bottomBar = {
-            if (lyricsEditorTrack == null) {
+            if (lyricsEditorTrackId == null) {
                 Column {
                     // Hidden on the "Now" tab: that screen already shows the same controls
                     if (currentTrack != null && currentTab != Tab.NOW_PLAYING) {
@@ -411,16 +414,15 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            val editing = lyricsEditorTrack
-            if (editing != null) LyricsEditorScreen(
-                track = editing,
-                initialText = when (val r = LyricsCache.get(editing.id)) {
+            if (lyricsEditorTrack != null) LyricsEditorScreen(
+                track = lyricsEditorTrack,
+                initialText = when (val r = LyricsCache.get(lyricsEditorTrack.id)) {
                     is LyricsResult.Found -> r.synced ?: r.plain ?: "";
                     else -> ""
                 },
                 player = player,
                 showMessage = showMessage,
-                onClose = { lyricsEditorTrack = null }
+                onClose = { lyricsEditorTrackId = null }
             )
             // Only the selected tab's screen is in composition; when is exhaustive over the enum, so no else needed
             // Instead of the tab, settings screen can be shown
@@ -452,7 +454,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     isFavorite = isCurrentFavorite,
                     offsetMs = lyricsOffset ?: 0L,
                     onOffsetChange = onLyricsOffsetChange,
-                    onEditLyrics = { lyricsEditorTrack = currentTrack },
+                    onEditLyrics = { lyricsEditorTrackId = currentTrack?.id },
                     showLyrics = showLyrics,
                     onToggleLyrics = { showLyrics = !showLyrics },
                     background = themeSettings.nowBackground,
