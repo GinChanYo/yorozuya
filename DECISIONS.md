@@ -118,15 +118,21 @@ Sections:
 
 **The editor drives playback itself.** Stamping and seeking are inactive until the edited track is started from the editor's own ▶ (seek inside the current queue; if the track isn't there, a message — the user's queue is never replaced). While the session runs the track **pauses at its end** instead of moving on: `pauseAtEndOfMediaItems` exists only on the service's ExoPlayer, so the UI sets it through a custom session command (same mechanism as the notification's Close button). No repeat mode: it would change a visible user setting. The notification's "next" can still switch tracks, so the session is active only while the playing track is the edited one. Stamps read the exact `controller.currentPosition`, not the polled value.
 
-**Storage (planned, stage 3):** a Room table of user lyrics, checked before LRCLIB and the cache; saving bakes the offset into the times and resets it. Export to `.lrc` / embedding later.
+**Storage: a Room table of user lyrics.** `user_lyrics(trackId, plain, synced)`; any stamped line → saved as `synced`, otherwise `plain`; empty text deletes the row (back to LRCLIB). Now reads `LyricsCache` → `user_lyrics` → LRCLIB. The offset is **baked in when the editor opens** (the editor shows what is heard), ✓ deletes the offset row, ✕ changes nothing. LRC metadata tags are not stored (not used for display; an `.lrc` export can generate them from the track tags). Export to `.lrc` / embedding later.
+
+**Search and import in the editor.** LRCLIB `/api/search` with an editable query in a dialog (helps untagged files): a list to pick from, versions whose duration is more than 2 s off are dimmed, a pick replaces the text. The Plain tab also pastes from the clipboard and opens an `.lrc` file through the system picker (`READ_MEDIA_AUDIO` doesn't cover `.lrc`; any MIME type allowed since `.lrc` has none, files over 1 MB refused). "Select all" was replaced by "Clear": the text field already selects all on long press. Fetched LRCLIB lyrics stay in memory only (offline storage: IDEAS #16).
 
 **Pure logic gets unit tests.** Parsing (`parseSyncedLyrics`) has no Android dependencies, so it is tested with JUnit in `src/test` on the JVM, without a device.
 
 ### Portrait only; navigation state survives recreation
 
-*Decided 2026-12-06, to be implemented next session.*
+*Done 2026-12-06.*
 
 Rotation recreates the Activity. The "Now" layout (full-width square artwork) doesn't fit landscape, and a landscape layout isn't worth it for a phone music player now, so `MainActivity` is locked to portrait (`android:screenOrientation="portrait"`). Android 16+ ignores this on large screens (≥ 600 dp, `targetSdk` 37) — a landscape layout would be needed for tablets. Recreation also happens without rotation (system dark mode, font size, language, split screen), so the navigation state in `AppScaffold` (`currentTab`, `showSettings`, `showLyrics`, open editor) goes into `rememberSaveable`; the open editor is saved as a track **id** (a `Track` doesn't fit in a `Bundle`) and looked up in `allTracks`.
+
+### Edge-to-edge: insets are applied by hand
+
+`enableEdgeToEdge()` with `targetSdk` 37: the app draws under the system bars and the keyboard, and `adjustResize` no longer shrinks the window. `Scaffold`'s `innerPadding` covers the system bars; a screen with text input adds `Modifier.imePadding()` itself, and the parent calls `consumeWindowInsets(innerPadding)` so the navigation bar (part of the IME inset) isn't counted twice. The padding follows the keyboard animation frame by frame.
 
 ### Version name between releases
 
@@ -205,8 +211,11 @@ Not in any list:
 * Lyrics editor: Plain + Synced tabs, tap-to-stamp, edited lyrics saved locally (see "Built-in lyrics editor, not only an offset")
   * ✅ Stage 1: screen over the tabs, Plain tab (2026-12-05)
   * ✅ Stage 2: model + tests, Synced tab with cards, tap-to-stamp, editor player bar (2026-12-06)
-  * Stage 2 polish: fine-tune a stamp ±100 ms, reaction-time lead
-  * Stage 3: save in Room · Stage 4: LRCLIB search
+  * ✅ Stage 2 polish: fine-tune a stamp ±100 ms (reaction-time lead not needed, tested) (2026-12-06)
+  * ✅ Stage 3: save in Room, offset baked in, Now reads user lyrics first (2026-12-06)
+  * ✅ Stage 4: LRCLIB search dialog, paste, open `.lrc`, clear (2026-12-06)
+* ✅ Portrait lock + navigation state in `rememberSaveable` (2026-12-06)
+* ✅ Keyboard no longer covers the editor text (`imePadding`) (2026-12-06)
 
 ## Version 0.4 — metadata fixing and online cover art
 

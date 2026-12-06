@@ -1567,3 +1567,42 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - Stage C3: fine-tune a stamp ±100 ms, optional reaction-time lead.
 - Stage 3: save edited lyrics in Room; stage 4: LRCLIB search.
 - ✕ discards without asking ("Discard changes?" dialog later).
+
+## 2026-12-06 — Portrait lock, stamp fine-tune, user lyrics in Room, LRCLIB search, paste / open `.lrc`
+
+### Changed: portrait only, navigation state survives recreation
+- `android:screenOrientation="portrait"` on `MainActivity` (lint warns: Android 16+ ignores it on ≥ 600 dp screens, fine for phones).
+- `currentTab`, `showSettings`, `showLyrics` and the open editor are in `rememberSaveable`; the editor is kept as `lyricsEditorTrackId: Long?` (a `Track` doesn't fit in a `Bundle`) and looked up via `tracksById`. Tested by switching system dark mode: tab, lyrics, Settings, the editor and its text survive.
+
+### Added: fine-tune a stamp ±100 ms (stage C3)
+- Tap the stopwatch / time column of a card → a row with −/+ 100 ms under it (`adjustIndex: Int?`, one card at a time; works without an editing session, via `withTime`).
+- Reaction-time lead (auto −200 ms) dropped: tested on the device, stamps land fine without it.
+
+### Added: user lyrics saved in Room (stage 3)
+- 3a: table `user_lyrics` (`UserLyricsEntity(trackId PK, plain?, synced?)`), `UserLyricsDao` (`suspend get`, `@Upsert set`, `remove`; no `Flow`: read once per track). DB version 4 → 5 via `AutoMigration`.
+- 3b: `List<EditorLine>.shifted(deltaMs)` (stamped lines only, clamped at 0) and `editorTextToFound(text)` (empty → `null`; any stamp → `synced`, else `plain`; text normalized), +4 tests. The editor opens with the track's **offset baked into the times** (it shows what is heard). ✓ → `onLyricsSave` in `AppScaffold`: write or delete the `user_lyrics` row, update `LyricsCache`, delete the `lyrics_offsets` row (the offset is in the times now), close. `LyricsCache.remove(id)`.
+- 3c: Now reads `LyricsCache` → `user_lyrics` → LRCLIB. `NowPlayingScreen(loadUserLyrics: suspend (Long) -> UserLyricsEntity?)` — the screen still knows nothing about the database.
+
+### Added: LRCLIB search in the editor (stage 4)
+- 4a: `searchLyrics(query): LyricsSearchResult` (`Success(items)` / `Error(message)`) on `/api/search?q=`; nothing found = `200` + `[]` = `Success(emptyList())`. Pure `parseSearchResponse(body)` + `LyricsSearchTest` (3 tests). `LrcLibResponse` got `albumName?`, `duration: Double`. `lrcLibRequest(url)` builds every LRCLIB request with the `User-Agent`.
+- 4b: `LyricsSearchDialog.kt` — query prefilled with "title artist", searches on open, on the field's 🔍 and on the keyboard's Search key (`ImeAction.Search`). Results: title + Synced/Plain/Instrumental/No lyrics badge, "artist · album · duration"; dimmed when the duration is > 2 s off or there are no lyrics (not clickable then). Tap replaces the editor text with `synced ?: plain`. A new search cancels the previous `Job`.
+- 4c: Plain tab bottom row: search · paste (`LocalClipboard.getClipEntry`) · open `.lrc` (`OpenDocument` with `*/*`, files > 1 MB refused, read as UTF-8) · clear (pushed right by `Spacer(weight(1f))`, disabled on empty text). One `replaceText` lambda resets `activeIndex` / `adjustIndex` for all four. New icons `ic_search`, `ic_content_paste`, `ic_folder_open`, `ic_clear_all`.
+
+### Fixed: the keyboard covered the Plain text field
+- Edge-to-edge + `targetSdk` 37: `adjustResize` no longer shrinks the window. `.imePadding()` on the editor root + `consumeWindowInsets(innerPadding)` on the `AppScaffold` `Box` (the IME inset includes the navigation bar, which `innerPadding` already counts). The field shrinks smoothly together with the keyboard animation.
+
+### Bugs fixed during development
+- **`lyricsOffset != 0L` with `Long?`**: `null != 0L` is true, then `shifted(null)` doesn't compile → `val offset = lyricsOffset ?: 0L` first.
+- **`IconButton(onSave)`** with `onSave: (String) -> Unit`: `onClick` takes no arguments → `onClick = { onSave(text) }`.
+- **`LyricsCache.put(id, found)` followed by `remove(id)`**: Now refetched the old LRCLIB lyrics.
+- **Offset row not deleted on save**: the offset would be applied twice.
+- **Two overlapping searches**: the slower old response could overwrite newer results and reset `loading` early → cancel the previous `Job`.
+- **Blank `""` lyrics from LRCLIB** counted as present (badge "Synced", tap cleared the field) → `takeIf { it.isNotBlank() }`.
+- **`val replaceText: (String) -> Unit { }`**: no `=` before the lambda, and declared in the dialog instead of the editor that owns the state.
+
+### Known issues / next steps
+- Fetched LRCLIB lyrics are not stored on disk: after a restart they need the network again (IDEAS #16).
+- User lyrics and offsets are not in the backup yet.
+- `.lrc` files are read as UTF-8 only (Shift-JIS / GBK come out garbled).
+- ✕ still discards without asking; no warning on ✓ about unstamped lines.
+

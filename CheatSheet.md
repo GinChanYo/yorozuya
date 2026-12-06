@@ -74,6 +74,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Lambda with receiver | Inside `Row { }`, `this` is `RowScope` → `Modifier.weight` available. |
 | Function types `() -> Unit`, `(Float) -> Unit` | Like `Action`, `Action<float>`. A lambda can be stored in a `val` and passed down: `val showMessage: (String) -> Unit = { ... }`. |
 | Nullable function type `((Track) -> Unit)? = null` | Optional callback; check `!= null` before calling. |
+| Suspend function type `suspend (Long) -> T?` | Callback that may suspend; callable only from a coroutine (`produceState`, `launch`). Pass a DAO method down without the screen knowing the database: `loadUserLyrics = { id -> dao.get(id) }` or `dao::get`. (`Func<long, Task<T>>`.) |
+| `val f: (String) -> Unit = { new -> ... }` | Name, **type**, `=`, lambda. Without `=` → "Unexpected tokens". Same as `val f = { new: String -> ... }` (type inferred). |
 | `onDragEnd = { f(x) }` vs `onDragEnd = f(x)` | With braces: a lambda, runs later. Without: `f` is called **now** and its result (`Unit`) is passed → type mismatch with `() -> Unit`. |
 | `if (f != null) { { f(x) } } else null` | Outer `{ }` = `if` branch, inner `{ }` = lambda: wraps "call `f` with `x`" into `() -> Unit`. |
 | Expression body `fun f(): Boolean = a != b` | `=` instead of `{ }`: the expression is returned (C# `=>`). A `{ }` body needs `return`, otherwise it returns `Unit`. |
@@ -183,6 +185,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `delay(d)` | Suspend for a while (`await Task.Delay`). |
 | `scope.launch { }` | Start a coroutine; returns a `Job`. Inside a coroutine, `launch` starts a child. |
 | `job.cancel()` | Cancel a coroutine (e.g. one waiting in `showSnackbar` → the bubble disappears). No effect if it already finished. |
+| `var job by remember { mutableStateOf<Job?>(null) }` + `job?.cancel(); job = scope.launch { }` | Only the latest search runs: the cancelled one throws at its next suspension point (`withContext` checks on return), so it can't overwrite newer results. A blocking `execute()` inside still finishes, its result is dropped. |
 | `withContext(Dispatchers.IO) { }` | Run block on the I/O thread pool, then continue where we were; returns the block's last value: `val text = withContext(IO) { read() }` (`await Task.Run`). |
 | `Dispatchers.IO` | Thread pool for disk/network waiting. |
 | `Dispatchers.Default` | Thread pool sized by CPU cores, for computation (Palette walking pixels, parsing big data). |
@@ -233,6 +236,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | SAF (Storage Access Framework) | System file dialogs: the user picks the file or place, the app gets a `Uri` to it. No storage permission needed. |
 | `ActivityResultContracts.CreateDocument("application/json")` | "Save as" dialog; `launch("name.json")` = suggested name; result `Uri?` (`null` = cancelled). |
 | `ActivityResultContracts.OpenDocument()` | "Open file" dialog; `launch(arrayOf("application/json"))` = allowed MIME types; result `Uri?`. |
+| `launch(arrayOf("*/*"))` | Any file: for types without a standard MIME (`.lrc`); check the size before reading. |
+| `contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }` | File size from a `Uri` without reading it. |
 | `contentResolver.openOutputStream(uri)` / `openInputStream(uri)` | Write / read stream for a `content://` Uri; may return `null`. Blocking, so inside `withContext(Dispatchers.IO)`. |
 | `R.drawable.name` | Generated `Int` id of a file in `res/drawable/`; not the image itself. |
 | `res/font/x.ttf` → `R.font.x` | Font resource; file names lowercase with underscores. |
@@ -284,6 +289,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `LocalUriHandler.current.openUri(url)` | Open a link in the browser (an `Intent` inside). |
 | `LocalClipboard.current` + `scope.launch { clipboard.setClipEntry(entry) }` | Copy to the clipboard. `setClipEntry` is `suspend` → called in a coroutine from `rememberCoroutineScope()`, not directly in `onClick`. Replaces deprecated `LocalClipboardManager.setText(AnnotatedString(x))`. |
 | `ClipData.newPlainText(label, text).toClipEntry()` | Android `ClipData` (label = for the system, not pasted) wrapped into Compose `ClipEntry` for `setClipEntry`. Android 13+ shows its own "Copied" popup. |
+| `clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()` | Read text from the clipboard (`suspend`); `null` when empty or not text. Android 12+ shows "pasted from your clipboard". |
 | `CompositionLocal` `.current` | Read only in a composable body, not inside `onClick` (not composable): `val h = LocalUriHandler.current` at the top, `h.openUri(...)` in the lambda. |
 | `rememberLauncherForActivityResult(contract) { result -> }` | Launcher for system dialogs (permission, file save/open). `launcher.launch(...)`. Must be declared after everything its lambda uses. |
 | `rememberLazyListState()` | Scroll state of a `LazyColumn`. |
@@ -324,6 +330,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Two `weight(1f)` children | The free space is split between them equally; `if (!showLyrics) Spacer(weight(1f))` keeps only one. |
 | `Dp`, `.dp` | Density-independent pixels: `16.dp`. |
 | `WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()` | Height of the system navigation/gesture bar as `Dp`. |
+| `Modifier.imePadding()` | Bottom padding = keyboard height, animated with the keyboard. Needed with edge-to-edge (`targetSdk` 35+), where `adjustResize` no longer shrinks the window. |
+| `Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)` | Tell children these insets are already applied, so `imePadding()` doesn't add the navigation bar a second time. |
 
 ### Reorderable (`sh.calvin.reorderable`)
 | Name | Meaning |
@@ -401,6 +409,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `TextButton(onClick) { }` | Flat button with content. |
 | `IconButton(onClick, modifier = Modifier.size(64.dp)) { Icon(..., modifier = Modifier.size(48.dp)) }` | Round tappable area (48dp by default) for an icon; size on the button = touch area, on the icon = picture. |
 | `AlertDialog(onDismissRequest, title, text, confirmButton, dismissButton)` | Compose dialog (`androidx.compose.material3`, **not** `android.app.AlertDialog`). |
+| `LazyColumn(Modifier.heightIn(max = 400.dp))` in `AlertDialog` | The dialog doesn't scroll its content: without a cap a long list pushes the buttons off the screen. |
+| `OutlinedTextField(keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { }))` | Keyboard's Enter becomes 🔍 (`ImeAction` only changes the key) and `KeyboardActions` handles the press. `trailingIcon = { IconButton(...) }` = button inside the field. |
 | `OutlinedTextField(value, onValueChange, singleLine, placeholder)` | Text input with outline; `value` comes from state, `onValueChange = { name = it }`. |
 | `TextButton(onClick, enabled = cond)` | Disabled (grey, not tappable) when `enabled` is false. |
 | `Slider(value, onValueChange, onValueChangeFinished)` | Draggable 0..1 bar. |
@@ -505,6 +515,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `@Serializable data class X(...)` | Compiler plugin generates conversion to/from JSON for this class. |
 | `Json { encodeDefaults = true; ignoreUnknownKeys = true; prettyPrint = true }` | Configured instance. **By default a field equal to its default value is not written**; `ignoreUnknownKeys` = don't fail on fields from a newer format. |
 | `json.encodeToString(obj)` / `json.decodeFromString<X>(text)` | Object → JSON text / back. |
+| `json.decodeFromString<List<X>>(text)` | JSON array → list. Works because `decodeFromString` is `inline` with `reified T`: the type survives to runtime (normal generics are erased). |
 | Decoding only | Of the `Json` settings only `ignoreUnknownKeys` matters when reading; `encodeDefaults`/`prettyPrint` are for writing. Separate instance per format (`backupJson`, `lyricsJson`). |
 | `import kotlinx.serialization.json.Json` | `Json` is in its own package (JSON is one of several formats). |
 
@@ -525,6 +536,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Source sets `src/main`, `src/test`, `src/androidTest` | App code (APK) / unit tests on the JVM on the computer / instrumented tests on a device. `testImplementation` libraries (JUnit) are visible only in `src/test`. |
 | `./gradlew :app:testDebugUnitTest` | Run unit tests from the terminal; in the IDE — green triangle next to the class. |
 | `@Test`, `assertEquals(expected, actual)` | JUnit 4: a test function / check; expected first, or the failure message is misleading. `data class` equality allows comparing whole lists. |
+| `assertEquals(193.5, x, 0.0)` | `Double` needs a third argument, the allowed difference (delta); `0.0` = exact. `assertNull`, `assertTrue` for the rest. |
 
 ## 13. Project code
 
@@ -534,7 +546,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `TrackLoader.kt` | `loadTracks(context): List<Track>` | Query MediaStore for music. |
 | `Tabs.kt` | `enum class Tab(label, icon)` | `QUEUE`, `NOW_PLAYING`, `PLAYLISTS`, `STORAGE`, `DOWNLOADER`; icon = `R.drawable.ic_*`. |
 | `MainActivity.kt` | `MainActivity` | Entry point; `rememberThemeSettings()` + `YorozuyaTheme(theme, mode, amoled) { AppScaffold(themeSettings) }`. |
-| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), `lyricsEditorTrack: Track?` (editor instead of everything, bottom bar hidden), `showLyrics` (hoisted from the Now screen), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room); `bottomBar` = mini player + `NavigationBar`. |
+| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), `lyricsEditorTrackId` (`rememberSaveable`) → `lyricsEditorTrack` (editor instead of everything, bottom bar hidden), `showLyrics` (hoisted from the Now screen), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room), `userLyricsDao` + `onLyricsSave` (✓ of the editor: user lyrics row, cache, offset reset), editor `initialText` with the offset baked in; `bottomBar` = mini player + `NavigationBar`. |
 | `QueueScreen.kt` | `QueueScreen(player, tracks, source, sources, onSourceChange, hasPermission, listState, showMessage, onTrackLongClick, onSettingsClick)` | Queue tab: gear + list dropdown + shuffle/repeat buttons, the chosen list (real queue if it's playing, dimmed if not). Auto-scroll lives in `AppScaffold`. |
 | `QueueSource.kt` | `sealed interface QueueSource { Library, Favorites, Playlist(id) }` | Which list the queue was started from / is picked in the Queue dropdown. |
 | | `QueueSource.toPrefString()`, `queueSourceFromPrefString(text)` | `"library"` / `"favorites"` / `"playlist:42"` for prefs; `null` for broken text. |
@@ -553,12 +565,14 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, showLyrics, onToggleLyrics, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, lyrics toggle), `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` + `LyricsCache`. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, loadUserLyrics, showLyrics, onToggleLyrics, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, lyrics toggle), `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState`: `LyricsCache` → `loadUserLyrics` (Room) → `fetchLyrics`. |
 | | `LyricsView(lyrics, positionMs: () -> Long, offsetMs, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast` over `timeMs + offsetMs`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs + offsetMs)`. Plain: scrolling `Box`. Other states: a short message. |
-| `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get`. |
+| `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get` and one item of `/api/search` (`albumName?`, `duration: Double` seconds). |
+| | `sealed interface LyricsSearchResult { Success(items), Error(message) }`, `searchLyrics(query)`, `parseSearchResponse(body)` | `/api/search?q=` on IO; empty list = nothing found. Parser is pure, tested in `LyricsSearchTest`. |
+| | `lrcLibRequest(url)` | Private: `Request` with the app's `User-Agent`, used by both calls. |
 | | `sealed interface LyricsResult { Loading, NotFound, Instrumental, Found(plain?, synced?), Error(message) }` | Lyrics state for the screen. |
 | | `fetchLyrics(track): LyricsResult` | `suspend`, OkHttp GET on IO; no artist → `NotFound` without a request, album only if present, duration in seconds, `User-Agent` with `REPO_URL`. |
-| | `object LyricsCache { get(id), put(id, result) }` | In-memory cache by track id; `Error`/`Loading` are not stored. Main thread only. |
+| | `object LyricsCache { get(id), put(id, result), remove(id) }` | In-memory cache by track id; `Error`/`Loading` are not stored. Main thread only. |
 | | `httpClient`, `lyricsJson`, `USER_AGENT` | Private file-level helpers. |
 | | `data class LyricLine(timeMs, text)` | One synced line; empty `text` = pause. |
 | | `parseLrcLine(line): LyricLine?` | One `[mm:ss.xx] text` line via `LRC_LINE` regex; `null` without a timestamp; fraction padded to ms. |
@@ -566,10 +580,14 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `src/test/.../LyricsParserTest.kt` | `LyricsParserTest` | JUnit tests for `parseSyncedLyrics`. |
 | `LyricsEditorModel.kt` | `data class EditorLine(timeMs: Long?, text)` | Editor line; `null` = not stamped, empty text = pause. |
 | | `formatLrcTime(ms)`, `textToEditorLines(text)`, `editorLinesToText(lines)`, `List<EditorLine>.withTime(index, ms)` | `"mm:ss.cc"` / text → lines (metadata and trailing blanks dropped) / lines → text / copy with one line stamped. |
+| | `List<EditorLine>.shifted(deltaMs)`, `editorTextToFound(text): LyricsResult.Found?` | Shift all stamped lines (clamped at 0; offset baking) / editor text → what to save (`null` = empty, `synced` if any stamp, else `plain`). |
 | `src/test/.../LyricsEditorModelTest.kt` | `LyricsEditorModelTest` | JUnit tests for the editor model, incl. the text round trip. |
-| `LyricsEditorScreen.kt` | `LyricsEditorScreen(track, initialText, player, showMessage, onClose, modifier)` | Editor over the tabs: ✕ · Plain/Synced · ✓ (only closes for now). State: `text` (single source, `rememberSaveable`) → `lines = remember(text)`, `tab`, `started` / `active`, `activeIndex`, `listState`. Effects: `fastPolling` while open, pause at end while `started`, scroll to `activeIndex`. Plain = `OutlinedTextField`, Synced = `LazyColumn` of cards + player bar. |
+| `LyricsEditorScreen.kt` | `LyricsEditorScreen(track, initialText, player, showMessage, onSave, onClose, modifier)` | Editor over the tabs: ✕ · Plain/Synced · ✓ (`onSave(text)`), `imePadding()` on the root. `replaceText` (new text + reset indexes), `lrcLauncher` (`OpenDocument`, ≤ `MAX_LRC_BYTES`), `showSearch`. Plain bottom row: search · paste · open `.lrc` · clear. State: `text` (single source, `rememberSaveable`) → `lines = remember(text)`, `tab`, `started` / `active`, `activeIndex`, `listState`. Effects: `fastPolling` while open, pause at end while `started`, scroll to `activeIndex`. Plain = `OutlinedTextField`, Synced = `LazyColumn` of cards + player bar. |
 | | `EditorLineCard(line, isTarget, active, onSelect, onStamp, onPlay)` | Private: stopwatch + time, text, ▶ from this line; primary border on the target line. |
 | | `EditorPlayerBar(player, active, onStart)` | Private: seek bar (while active), ⏪ ∓5 s ⏩, ▶ starts the session / play-pause / replays from 0 at the end. |
+| `LyricsSearchDialog.kt` | `LyricsSearchDialog(initialQuery, trackDurationMs, onPick, onDismiss)` | LRCLIB search dialog: query field (🔍 + keyboard Search), searches on open, cancels the previous `searchJob`, loading / error / "No results" / list. |
+| | `SearchResultRow(item, trackDurationMs, onPick)` | Private: title + badge, "artist · album · duration"; dimmed if > 2 s off or no lyrics (blank = missing). |
+| `src/test/.../LyricsSearchTest.kt` | `LyricsSearchTest` | JUnit tests for `parseSearchResponse`: defaults, empty array, unknown fields. |
 | `Artwork.kt` | `rememberArtwork(uri, sizePx): ImageBitmap?` | Load embedded cover off the main thread. |
 | | `ArtworkThumb(uri, size, sizePx, modifier)` | Small rounded cover with "♪" fallback. |
 | | `rememberArtworkColor(artwork?): Color?` | Palette on `Dispatchers.Default`: `vibrantSwatch ?: dominantSwatch`; `null` while computing / without artwork. |
@@ -599,7 +617,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `CallBack` | Session callback: allows and handles `stopCommand` and `pauseAtEndCommand` (sets `player.pauseAtEndOfMediaItems`); `onSetMediaItems` shuffles a new list when shuffle is on. |
 | `FavoriteEntity.kt` | `FavoriteEntity(trackId, addedAt, position)` | Row of table `favorites`. |
 | `FavoriteDao.kt` | `observeIds()` (by position), `observeIdsNewestFirst()` (unused), `add(fav)`, `remove(id)`, `topPosition()`, `setPosition()`, `getAll()` (for backup), `reorder(ids)` | Favorites queries. |
-| `YorozuyaDatabase.kt` | `YorozuyaDatabase.get(context)` | Singleton Room database `yorozuya.db` (version 4). |
+| `YorozuyaDatabase.kt` | `YorozuyaDatabase.get(context)` | Singleton Room database `yorozuya.db` (version 5). |
+| `UserLyricsEntity.kt` | `UserLyricsEntity(trackId, plain?, synced?)` | Row of table `user_lyrics`: lyrics saved from the editor, win over LRCLIB. |
+| `UserLyricsDao.kt` | `get(trackId)`, `set(entity)` (`@Upsert`), `remove(trackId)` | User lyrics queries, all `suspend`. |
 | `LyricsOffsetEntity.kt` | `LyricsOffsetEntity(trackId, offsetMs)` | Row of table `lyrics_offsets`; no row = offset 0. |
 | `LyricsOffsetDao.kt` | `observe(trackId): Flow<Long?>`, `set(entity)` (`@Upsert`), `remove(trackId)` | Lyrics offset queries. |
 | `PlaylistEntity.kt` | `PlaylistEntity(id, name, createdAt)` | Row of table `playlists`. |
