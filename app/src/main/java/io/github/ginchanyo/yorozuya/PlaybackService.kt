@@ -237,6 +237,19 @@ class PlaybackService : MediaSessionService() {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 saveState()
             }
+
+            // queue finished → park on the first track, paused, so any play button (app, notification, headset) restarts the queue
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState != Player.STATE_ENDED) return
+                // Lyrics editor session: the edited track must stay, not jump to the first one
+                if (exoPlayer.pauseAtEndOfMediaItems) return
+                mainHandler.post {
+                    if (exoPlayer.playbackState != Player.STATE_ENDED) return@post
+                    // playWhenReady is still true after the end: without pause() the seek would start playback right away
+                    exoPlayer.pause()
+                    exoPlayer.seekTo(0, 0L)
+                }
+            }
         })
     }
 
