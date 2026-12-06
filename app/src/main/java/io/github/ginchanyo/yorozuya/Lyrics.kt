@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,16 +23,24 @@ private val lyricsJson = Json { ignoreUnknownKeys = true }
 // [mm:ss.xx] text -> groups: minutes, seconds, fraction, text
 private val LRC_LINE = Regex("""^\[(\d+):(\d+)\.(\d+)]\s*(.*)$""")
 
-// Response model for LRCLIB /api/get; default values prevent crashes if optional fields are omitted.
+// Response model for LRCLIB /api/get, /api/search; default values prevent crashes if optional fields are omitted.
 @Serializable
 data class LrcLibResponse(
     val id: Long = 0,
     val trackName: String = "",
     val artistName: String = "",
+    val albumName: String? = null,
+    val duration: Double = 0.0,
     val instrumental: Boolean = false,
     val plainLyrics: String? = null,
     val syncedLyrics: String? = null
 )
+
+// Result of /api/search; an empty list in Success means "nothing found"
+sealed interface LyricsSearchResult {
+    data class Success(val items: List<LrcLibResponse>) : LyricsSearchResult
+    data class Error(val message: String) : LyricsSearchResult
+}
 
 // Lyrics loading states; the compiler enforces exhaustive handling in when expressions.
 sealed interface LyricsResult {
@@ -60,15 +69,24 @@ object LyricsCache {
 
     // The "what to cache" rule lives here, so callers can't break it. Error is never stored: one lost
     // connection would stick to the track until restart. NotFound is stored - the database won't change in a minute
-    fun put(trackId: Long, result: LyricsResult){
-        if (result is LyricsResult.Error || result == LyricsResult.Loading){
+    fun put(trackId: Long, result: LyricsResult) {
+        if (result is LyricsResult.Error || result == LyricsResult.Loading) {
             return
         }
         cache[trackId] = result
     }
+
     fun remove(trackId: Long) {
         cache.remove(trackId)
     }
+}
+
+// Every LRCLIB request carries the app's User-Agent (LRCLIB asks clients to identify themselves)
+private fun lrcLibRequest(url: HttpUrl): Request {
+    return Request.Builder()
+        .url(url)
+        .header("User-Agent", USER_AGENT)
+        .build()
 }
 
 // Loads lyrics from LRCLIB by name, artist, duration and (optionally) album
@@ -88,10 +106,7 @@ suspend fun fetchLyrics(track: Track): LyricsResult {
             urlBuilder.addQueryParameter("album_name", track.album)
         }
 
-        val request = Request.Builder()
-            .url(urlBuilder.build())
-            .header("User-Agent", USER_AGENT)
-            .build()
+        val request = lrcLibRequest(urlBuilder.build())
 
         try {
             // .use {} closes the Response body and returns the connection to the pool (like 'using' in C#).
@@ -118,6 +133,28 @@ suspend fun fetchLyrics(track: Track): LyricsResult {
     }
 }
 
+// Free-text search on LRCLIB for the editor's search dialog. No 404 branch: nothing found = 200 with "[]"
+suspend fun searchLyrics(query: String): LyricsSearchResult {
+    return withContext(Dispatchers.IO) {
+        val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+
+        try {
+            httpClient.newCall(lrcLibRequest(url)).execute().use { response ->
+                when {
+                    !response.isSuccessful -> LyricsSearchResult.Error("HTTP ${response.code}")
+                    else -> LyricsSearchResult.Success(parseSearchResponse(response.body.string()))
+                }
+            }
+        } catch (e: IOException) {
+            LyricsSearchResult.Error(e.message ?: "Network error")
+        } catch (e: SerializationException) {
+            LyricsSearchResult.Error(e.message ?: "Parse error")
+        }
+    }
+}
+
 // Parses one LRC line; null if it has no timestamp
 fun parseLrcLine(line: String): LyricLine? {
     return LRC_LINE.find(line)?.let { match ->
@@ -134,4 +171,10 @@ fun parseLrcLine(line: String): LyricLine? {
 // Line without tag ([ar: ...], trash) gets thrown away
 fun parseSyncedLyrics(synced: String): List<LyricLine> {
     return synced.lines().mapNotNull(::parseLrcLine)
+}
+
+// /api/search returns a JSON array. Pure function (no network) so it can be unit-tested;
+// throws SerializationException on broken JSON, the caller handles it
+fun parseSearchResponse(body: String): List<LrcLibResponse> {
+    return lyricsJson.decodeFromString<List<LrcLibResponse>>(body)
 }
