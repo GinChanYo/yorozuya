@@ -170,6 +170,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `s.ifBlank { "♪" }` | The string itself, or the lambda's value if it is blank. |
 | `trim()`, `isNotBlank()` | Strip surrounding whitespace / has a non-space character. |
 | `takeIf { cond }` | The value if `cond` is true, otherwise `null`. With `?.`: `s?.takeIf { it != "x" }`. |
+| `list.associateBy { it.key }` | List → `Map` by key (LINQ `ToDictionary`); later duplicates win. |
+| `val text = when (x) { A -> ".."; B -> if (c) ".." else ".." }` | `when` and `if` are expressions: pick a value, then call the UI once instead of repeating it in every branch. |
 | `x as? Type` | Safe cast: `null` instead of an exception when `x` isn't `Type` (C# `as`). Plain `as` throws (C# `(Type)x`). `(lyrics as? Found)?.synced != null`. |
 | `while (true) { ...; if (done) break; ... }` | Leave a loop early; `break` exits the innermost loop. |
 | `run { }` | Run block with object as `this`. |
@@ -189,6 +191,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `job.cancel()` | Cancel a coroutine (e.g. one waiting in `showSnackbar` → the bubble disappears). No effect if it already finished. |
 | `var job by remember { mutableStateOf<Job?>(null) }` + `job?.cancel(); job = scope.launch { }` | Only the latest search runs: the cancelled one throws at its next suspension point (`withContext` checks on return), so it can't overwrite newer results. A blocking `execute()` inside still finishes, its result is dropped. |
 | `withContext(Dispatchers.IO) { }` | Run block on the I/O thread pool, then continue where we were; returns the block's last value: `val text = withContext(IO) { read() }` (`await Task.Run`). |
+| `suspend fun f() = withContext(IO) { ... }` | The function moves itself off the main thread: callers can't forget it, and the compiler allows calls only from coroutines. Inside the lambda `return x` doesn't compile (`withContext` isn't `inline`): last expression or `return@withContext x`. |
+| `CoroutineScope(SupervisorJob() + Dispatchers.Main)` | Own scope where there is none (a `Service`): `Main` for player access, `SupervisorJob` so one failure doesn't cancel the rest. `scope.cancel()` in `onDestroy`. |
+| `this@PlaybackService` | Labeled `this`: inside `launch { }` plain `this` is the coroutine scope; the label picks the outer class (e.g. as a `Context`). |
 | `Dispatchers.IO` | Thread pool for disk/network waiting. |
 | `Dispatchers.Default` | Thread pool sized by CPU cores, for computation (Palette walking pixels, parsing big data). |
 | `suspend fun` | Function that can pause a coroutine; callable only from a coroutine (`async Task`). |
@@ -198,6 +203,10 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `flow.first { cond }` | Suspend until the flow emits a matching value, return it. |
 | `CancellationException` | Thrown inside a coroutine when it is cancelled. A general `catch (e: Exception)` would swallow it: put `catch (e: CancellationException) { throw e }` before it. Catching only specific types (`IOException`, `SerializationException`) lets it pass by itself. |
 | (Media3) `Player.Listener.onEvents(player, events)` | Called once after every batch of player events (seek, track change, ready, pause); good place to refresh values that only change through events. |
+| (Media3) `onPlaybackStateChanged(state)` | `STATE_IDLE` → `BUFFERING` → `READY` → `ENDED`; not the same as playing/paused (`onIsPlayingChanged`). Change the player from inside a callback via `mainHandler.post { }`. |
+| (Media3) `STATE_ENDED` + `playWhenReady` | After the end `playWhenReady` stays `true`: a seek alone would start playback, `pause()` first. |
+| (Media3) `MediaMetadata.Builder().setTitle().setArtist().setAlbumTitle()` on `MediaItem.Builder().setMediaMetadata()` | Shown by the notification / lock screen / Bluetooth; set fields override the file's tags. |
+| (Media3) `player.replaceMediaItems(from, to, items)` | Replace a range in one call (one timeline update). Same uri → updated in place, playback continues. |
 
 ## 4. Android platform
 
@@ -547,11 +556,13 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | File | Item | Purpose |
 |---|---|---|
 | `Track.kt` | `data class Track(id, uri, title, artist?, album?, duration, relativePath, fileName)` | One song from MediaStore; `relativePath` + `fileName` identify the file across devices. |
-| `TrackLoader.kt` | `loadTracks(context): List<Track>` | Query MediaStore for music. |
+| | `Track.toMediaItem()` | `MediaItem` with uri, `mediaId` and `MediaMetadata` (title/artist/album); used by `playQueue` and the service. |
+| `TrackLoader.kt` | `suspend loadTracks(context): List<Track>` | Query MediaStore for music, on IO by itself. |
 | `Tabs.kt` | `enum class Tab(label, icon)` | `QUEUE`, `NOW_PLAYING`, `PLAYLISTS`, `STORAGE`, `DOWNLOADER`; icon = `R.drawable.ic_*`. |
 | `MainActivity.kt` | `MainActivity` | Entry point; `rememberThemeSettings()` + `YorozuyaTheme(theme, mode, amoled) { AppScaffold(themeSettings) }`. |
-| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), `lyricsEditorTrackId` (`rememberSaveable`) → `lyricsEditorTrack` (editor instead of everything, bottom bar hidden), `showLyrics` (hoisted from the Now screen), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room), `userLyricsDao` + `onLyricsSave` (✓ of the editor: user lyrics row, cache, offset reset), editor `initialText` with the offset baked in; `bottomBar` = mini player + `NavigationBar`. |
-| `QueueScreen.kt` | `QueueScreen(player, tracks, source, sources, onSourceChange, hasPermission, listState, showMessage, onTrackLongClick, onSettingsClick)` | Queue tab: gear + list dropdown + shuffle/repeat buttons, the chosen list (real queue if it's playing, dimmed if not). Auto-scroll lives in `AppScaffold`. |
+| | `AppScaffold(themeSettings)` | Root UI: tabs, `showSettings` (settings screen instead of the tab), `lyricsEditorTrackId` (`rememberSaveable`) → `lyricsEditorTrack` (editor instead of everything, bottom bar hidden), `showLyrics` (hoisted from the Now screen), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `libraryStats`, `libraryLoaded`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room), `userLyricsDao` + `onLyricsSave` (✓ of the editor: user lyrics row, cache, offset reset), editor `initialText` with the offset baked in; `bottomBar` = mini player + `NavigationBar`. |
+| `QueueScreen.kt` | `QueueScreen(player, tracks, source, sources, onSourceChange, hasPermission, libraryLoaded, filterHidesAll, onResetFilter, listState, showMessage, onTrackLongClick, onSettingsClick)` | Queue tab: gear + list dropdown + shuffle/repeat buttons, the chosen list (real queue if it's playing, dimmed if not) or a state: no permission / loading / `EmptyHint`. Auto-scroll lives in `AppScaffold`. |
+| | `EmptyHint(text, modifier, actionLabel?, onAction)` | Private: centered message with an optional text button. |
 | `QueueSource.kt` | `sealed interface QueueSource { Library, Favorites, Playlist(id) }` | Which list the queue was started from / is picked in the Queue dropdown. |
 | | `QueueSource.toPrefString()`, `queueSourceFromPrefString(text)` | `"library"` / `"favorites"` / `"playlist:42"` for prefs; `null` for broken text. |
 | `MainActivity.kt` | `Placeholder(name)` | Stub screen for unfinished tabs ("Get"). |
@@ -600,6 +611,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `LibraryFilter.kt` | `class LibraryFilter(prefs)` | Folder filter state: `selectedPaths`, `includeSubfolders` (both `private set`). |
 | | `togglePath(path)`, `toggleSubfolders()` | Change the filter and save to prefs immediately. |
 | | `filter(tracks)` | Apply the filter to a track list. |
+| | `clear()` | Drop the selection ("Show all songs" on the Queue tab). |
 | | `rememberLibraryFilter()` | Create once, keep across recompositions. |
 | `PlayerConnection.kt` | `class PlayerState(prefs)` | UI-side playback state: `controller`, `currentTrackId`, `isPlaying`, `shuffleEnabled`, `repeatMode`, `position`, `duration`, `queueIds` (real queue order), `activeSource` (loaded from / saved to prefs `ui_state`), `fastPolling` (set by a screen that needs a precise position). |
 | | `playFromStart(trackId): Boolean`, `setPauseAtEnd(enabled)`, `currentPositionNow()` | Lyrics editor: start a track from 0 inside the current queue (`false` if not there) / custom command `CMD_PAUSE_AT_END` to the service / exact `controller.currentPosition`. |
@@ -618,6 +630,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `replaceAround(p, newOrder, newIndex)` | Make the queue equal to `newOrder` without touching the playing item. |
 | | `shuffledWithFirst(items, firstIndex)`, `readItems(p)`, `idsToItems(text)` | Helpers: chosen item first + rest shuffled / queue items / `"12,57"` → items. |
 | | `CMD_PAUSE_AT_END`, `ARG_ENABLED` | Public constants of the pause-at-end custom command, shared with `PlayerState`. |
+| | `serviceScope`, `fillRestoredMetadata()`, `withMetadata(item, byId)` | Fill titles into a queue restored from ids: `loadTracks` in the background, one `replaceMediaItems`, `originalOrder` too. |
+| | queue end | `onPlaybackStateChanged(STATE_ENDED)` → pause + `seekTo(0, 0)` (not during an editor session). |
 | | `CallBack` | Session callback: allows and handles `stopCommand` and `pauseAtEndCommand` (sets `player.pauseAtEndOfMediaItems`); `onSetMediaItems` shuffles a new list when shuffle is on. |
 | `FavoriteEntity.kt` | `FavoriteEntity(trackId, addedAt, position)` | Row of table `favorites`. |
 | `FavoriteDao.kt` | `observeIds()` (by position), `observeIdsNewestFirst()` (unused), `add(fav)`, `remove(id)`, `topPosition()`, `setPosition()`, `getAll()` (for backup), `reorder(ids)` | Favorites queries. |

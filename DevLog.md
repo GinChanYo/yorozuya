@@ -1615,3 +1615,33 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - `.lrc` files are read as UTF-8 only (Shift-JIS / GBK come out garbled).
 - ✕ still discards without asking; no warning on ✓ about unstamped lines.
 
+## 2026-12-06 (later) — Closing 0.2: library off the main thread, empty-list hints, queue end, notification metadata. Release 0.2.0
+
+### Changed: `loadTracks` off the main thread
+- `suspend fun loadTracks(context)` with the whole body in `withContext(Dispatchers.IO)`: the MediaStore query and the cursor walk block, so the function moves itself off the main thread (same as `fetchLyrics`). Callers stay as they are: `LaunchedEffect` is already a coroutine. `return` inside the `withContext` lambda isn't allowed → `return@withContext tracks`.
+
+### Added: hints for an empty Queue list
+- `libraryLoaded` flag in `AppScaffold`: an empty `allTracks` alone can't tell "still loading" from "no music".
+- `QueueScreen` picks one of five states: no permission · loading (spinner) · no music on the device · the folder filter hides everything (+ **Show all songs**) · empty Favorites / playlist. `EmptyHint(text, modifier, actionLabel?, onAction)`, the text chosen with `when` as an expression.
+- `LibraryFilter.clear()`: a selected folder that no longer has tracks isn't listed on the Folders tab, so its checkbox couldn't be unticked — the filter was stuck hiding everything.
+- Backup import tells "Library is not loaded yet" from "No music on this device".
+
+### Changed: what happens when the queue ends
+- The old note (play does nothing in `STATE_ENDED`) was already gone: since the move to `MediaSessionService`, play requests go through `MediaSessionImpl` → `Util.handlePlayButtonAction`, which seeks to the start of the current item in `STATE_ENDED`.
+- Decided: the end of the queue restarts the queue. `onPlaybackStateChanged(STATE_ENDED)` in the service → `mainHandler.post { pause(); seekTo(0, 0) }`: parked on the first item, paused, so every play button (app, notification, headset) starts the queue over. `pause()` first because `playWhenReady` stays `true` after the end. Skipped while `pauseAtEndOfMediaItems` is on (lyrics editor session); re-checks the state inside `post`.
+
+### Added: title/artist/album in the notification for untagged files
+- `Track.toMediaItem()` (in `Track.kt`): `uri`, `mediaId`, `MediaMetadata` (title, artist, album). Fields set on the item override the file's tags; `null` leaves them. `playQueue` uses `tracks.map(Track::toMediaItem)`.
+- A queue restored by the service from ids has no titles → `fillRestoredMetadata()`: `serviceScope` (`SupervisorJob() + Dispatchers.Main`, cancelled in `onDestroy`) loads the library with `loadTracks`, maps the items with `withMetadata(item, byId)` and replaces them in **one** `replaceMediaItems` call (one queue update; same uri → ExoPlayer updates in place, playback isn't interrupted). `originalOrder` is filled too, or shuffle off would bring untitled items back. The queue is read after loading, so a queue started meanwhile isn't overwritten.
+
+### Bugs fixed during development
+- **`fillRestoredMetadata()` called inside `object : Player.Listener { }`**: the body of an anonymous object only declares members → "Expecting member declaration".
+- **`items.map { item -> /* nothing */ }`**: a lambda without a value returns `Unit` → `List<Unit>` instead of `List<MediaItem>`.
+
+### Release
+- 0.2.0: `versionName = "0.2.0"`, `versionCode = 2`, tag `v0.2.0`. The tag already contains the lyrics work of 0.3 (developed in parallel); `versionName` goes to `"0.3.0-dev"` right after.
+
+### Known issues / next steps
+- 0.3: "Discard changes?" dialog, warning about unstamped lines, export `.lrc`, user lyrics + offsets in the backup, pause lyrics auto-scroll while dragging.
+- Notification artwork for files without embedded art comes with 0.4 (`cover.jpg`, online covers).
+

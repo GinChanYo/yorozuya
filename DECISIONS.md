@@ -134,9 +134,17 @@ Rotation recreates the Activity. The "Now" layout (full-width square artwork) do
 
 `enableEdgeToEdge()` with `targetSdk` 37: the app draws under the system bars and the keyboard, and `adjustResize` no longer shrinks the window. `Scaffold`'s `innerPadding` covers the system bars; a screen with text input adds `Modifier.imePadding()` itself, and the parent calls `consumeWindowInsets(innerPadding)` so the navigation bar (part of the IME inset) isn't counted twice. The padding follows the keyboard animation frame by frame.
 
+### The end of the queue restarts it
+
+*Decided 2026-12-06.* With repeat off, when the last track ends the service pauses and seeks to the first item of the queue (the shuffled order if shuffle is on). Every play button — app, notification, headset, Bluetooth — then starts the queue over, with no per-button code: the player simply isn't in `STATE_ENDED` any more. Media3's default (replay the last track) was the alternative. The lyrics editor session is excluded (`pauseAtEndOfMediaItems`): the edited track must stay.
+
+### Notification metadata comes from the library
+
+`MediaItem`s carry `MediaMetadata` (title, artist, album) from MediaStore, built by `Track.toMediaItem()`. Set fields override the file's own tags, so untagged files show the same title in the notification as in the app (MediaStore falls back to the file name). A queue restored by the service has only ids, so the service loads the library in the background and replaces the items in one call; ExoPlayer keeps playing because the uri is the same.
+
 ### Version name between releases
 
-`versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.2.0-dev"`; the tag `v0.1.0` was set at the end of 0.1). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
+`versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.3.0-dev"`; tags `v0.1.0` and `v0.2.0` (2026-12-06) were set at the end of 0.1 and 0.2). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
 
 ### A version is one theme; leftovers move on
 
@@ -183,7 +191,7 @@ Not in any list, came up along the way:
 | Version | Theme |
 |---|---|
 | 0.1 ✅ | Player basics |
-| 0.2 | Library, lists, settings |
+| 0.2 ✅ | Library, lists, settings |
 | 0.3 | Synchronized lyrics |
 | 0.4 | Metadata and cover art |
 | 0.5 | Lyrics: language and look |
@@ -191,17 +199,17 @@ Not in any list, came up along the way:
 | 0.7 | YouTube downloading |
 | 1.0 | First real release |
 
-## Version 0.2 — library, lists, settings (closing)
+## Version 0.2 — library, lists, settings — done (2026-12-06)
 
 Started as "library and cover art"; cover art beyond the embedded picture moved to 0.4, where the rest of the artwork work is.
 
 * ✅ Embedded cover art
 * ✅ "Folders" tab
 * ✅ Position polling stops while paused (2026-12-06)
-* `loadTracks` off the main thread
-* Hint when the folder filter leaves nothing
-* `STATE_ENDED` after the last track: what the player shows and does when the queue ends
-* Title/artist/artwork in the notification for untagged files (`MediaMetadata` on `MediaItem`)
+* ✅ `loadTracks` off the main thread
+* ✅ Hints for an empty Queue list: loading, no music, folder filter hides everything (+ "Show all songs"), empty Favorites / playlist
+* ✅ Queue end: the service parks on the first track, paused — every play button restarts the queue (see "The end of the queue restarts it")
+* ✅ Title/artist/album in the notification for untagged files (`MediaMetadata` on `MediaItem`, also filled into a restored queue); artwork for files without embedded art → 0.4
 
 ### Done beyond the plan
 
