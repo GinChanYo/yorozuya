@@ -60,6 +60,7 @@ fun LyricsEditorScreen(
     // the edited track is the one playing (the notification's "next" can still switch tracks)
     var started by rememberSaveable { mutableStateOf(false) }
     val active = started && player.currentTrackId == track.id
+    var showSearch by rememberSaveable { mutableStateOf(false) }
     // The next awaited line
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
     var adjustIndex: Int? by rememberSaveable { mutableStateOf(null) }
@@ -112,14 +113,29 @@ fun LyricsEditorScreen(
             }
         }
         when (tab) {
-            0 -> OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(8.dp)
-            )
+            0 -> Column(Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(8.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { showSearch = true }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_search),
+                            contentDescription = "Search lyrics"
+                        )
+                    }
+                }
+            }
 
             // Synced tab: lines on top, player controls at the bottom (Plain doesn't need them)
             1 -> Column(Modifier.weight(1f)) {
@@ -165,6 +181,20 @@ fun LyricsEditorScreen(
                 )
             }
         }
+    }
+
+    if (showSearch) {
+        LyricsSearchDialog(
+            initialQuery = listOfNotNull(track.title, track.artist).joinToString(" "),
+            trackDurationMs = track.duration,
+            onPick = { picked ->
+                text = picked
+                showSearch = false
+                activeIndex = 0
+                adjustIndex = null
+            },
+            onDismiss = { showSearch = false }
+        )
     }
 }
 
