@@ -115,6 +115,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // so it survives tab switches: the list reopens where it was and auto-scroll doesn't fire again
     val listState = rememberLazyListState()
     var allTracks by remember { mutableStateOf(emptyList<Track>()) }
+    // Set once loadTracks has finished: an empty allTracks alone can't tell "still loading" from "no music"
+    var libraryLoaded by remember { mutableStateOf(false) }
     // mutableStateOf makes value observable. Assigning new - Compose notices it and redraws those places where it's read.
     // That's the whole trick: no updateUI() needed, just variable change.
     // "by" keyword is properties delegation. Without it, I would have had to write tracks.value on each addressation;
@@ -141,7 +143,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }
     LaunchedEffect(hasPermission) {
-        if (hasPermission) allTracks = loadTracks(context)
+        if (hasPermission) {
+            allTracks = loadTracks(context)
+            libraryLoaded = true
+        }
     }
     // Folder filter: changed on the "Folders" tab, used by Queue - so it lives here, above both tabs.
     // tracks is recomputed only when one of the keys changes (library loaded, selection, subfolders option),
@@ -297,8 +302,12 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
         // Without the library nothing can be matched: every track would count as "not found"
         // and the playlists would be created empty
-        if (allTracks.isEmpty()) {
+        if (!libraryLoaded) {
             showMessage("Library is not loaded yet")
+            return@rememberLauncherForActivityResult
+        }
+        if (allTracks.isEmpty()) {
+            showMessage("No music on this device")
             return@rememberLauncherForActivityResult
         }
 
@@ -474,6 +483,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     sources = queueSources,
                     onSourceChange = { queueTabSource = it },
                     hasPermission = hasPermission,
+                    libraryLoaded = libraryLoaded,
+                    // Music exists, but the folder filter hides all of it (tracks = filtered library)
+                    filterHidesAll = allTracks.isNotEmpty() && tracks.isEmpty(),
+                    onResetFilter = { library.clear() },
                     listState = listState,
                     showMessage = showMessage,
                     onTrackLongClick = { actionTrack = it },

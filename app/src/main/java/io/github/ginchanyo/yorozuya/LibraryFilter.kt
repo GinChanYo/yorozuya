@@ -26,27 +26,34 @@ class LibraryFilter(private val prefs: SharedPreferences) {
     // Set "+"/"-" return a NEW set, the old one isn't modified. Assigning a new object is what
     // mutableStateOf notices - changing the old set in place wouldn't trigger a redraw.
     // Saved on every toggle: there's no "Done" button anymore, the tab can be left at any moment
-    fun togglePath(path: String){
+    fun togglePath(path: String) {
         selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
         save()
     }
 
-    fun toggleSubfolders(){
+    fun toggleSubfolders() {
         includeSubfolders = !includeSubfolders
+        save()
+    }
+
+    // "Show all songs" on the Queue tab: a selected folder that no longer has tracks isn't listed on
+    // the Folders tab, so its checkbox can't be unticked there - this is the only way out
+    fun clear() {
+        selectedPaths = emptySet()
         save()
     }
 
     // Nothing selected - whole library. With subfolders - path starts with a selected folder ("Music/" matches
     // "Music/Rock/"). Without - exact folder match only.
     // "t ->" names the outer lambda's parameter, because the inner any { } already uses "it"
-    fun filter(tracks: List<Track>) : List<Track> = when{
+    fun filter(tracks: List<Track>): List<Track> = when {
         selectedPaths.isEmpty() -> tracks
-        includeSubfolders -> tracks.filter {t -> selectedPaths.any {t.relativePath.startsWith(it)}}
-        else -> tracks.filter {it.relativePath in selectedPaths}
+        includeSubfolders -> tracks.filter { t -> selectedPaths.any { t.relativePath.startsWith(it) } }
+        else -> tracks.filter { it.relativePath in selectedPaths }
     }
 
     // Same keys as before the move into this class, so the filter saved by older versions still loads
-    private fun save(){
+    private fun save() {
         prefs.edit()
             .putStringSet("paths", selectedPaths)
             .putBoolean("subfolders", includeSubfolders)
