@@ -61,6 +61,7 @@ fun LyricsEditorScreen(
     val active = started && player.currentTrackId == track.id
     // The next awaited line
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
+    var adjustIndex: Int? by rememberSaveable { mutableStateOf(null) }
     // Kept outside the tab "when": inside the Synced branch it would leave composition on switching
     // to Plain and the scroll position would reset. LaunchedEffect(activeIndex) below also uses it
     val listState = rememberLazyListState()
@@ -134,6 +135,8 @@ fun LyricsEditorScreen(
                             line = line,
                             isTarget = index == activeIndex,
                             active = active,
+                            expanded = index == adjustIndex,
+                            onToggleAdjust = { adjustIndex = if (adjustIndex == index) null else index },
                             onSelect = { activeIndex = index },
                             onStamp = {
                                 text = editorLinesToText(lines.withTime(index, player.currentPositionNow()))
@@ -142,7 +145,12 @@ fun LyricsEditorScreen(
                             onPlay = {
                                 line.timeMs?.let { player.seekTo(it) }
                                 if (!player.isPlaying) player.togglePlayPause()
-                            }
+                            },
+                            onShift = { delta ->
+                                val current = line.timeMs ?: return@EditorLineCard
+                                val newTime = (current + delta).coerceAtLeast(0L)
+                                text = editorLinesToText(lines.withTime(index, newTime))
+                            },
                         )
                     }
                 }
@@ -168,6 +176,9 @@ private fun EditorLineCard(
     active: Boolean,
     onSelect: () -> Unit,
     onStamp: () -> Unit,
+    expanded: Boolean,
+    onToggleAdjust: () -> Unit,
+    onShift: (Long) -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,29 +189,50 @@ private fun EditorLineCard(
         border = if (isTarget) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
         else CardDefaults.outlinedCardBorder()
     ) {
-        // Everything inside these braces is the card's content
-        Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                IconButton(onClick = onStamp, enabled = active) {
-                    Icon(painterResource(R.drawable.ic_timer), contentDescription = "Stamp current time")
+        Column {
+            // Everything inside these braces is the card's content
+            Row(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clickable(enabled = line.timeMs != null, onClick = onToggleAdjust)
+                ) {
+                    IconButton(onClick = onStamp, enabled = active) {
+                        Icon(painterResource(R.drawable.ic_timer), contentDescription = "Stamp current time")
+                    }
+                    Text(
+                        text = line.timeMs?.let { formatLrcTime(it) } ?: "--:--.--",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+                VerticalDivider(Modifier
+                    .height(40.dp)
+                    .padding(horizontal = 8.dp))
                 Text(
-                    text = line.timeMs?.let { formatLrcTime(it) } ?: "--:--.--",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = line.text.ifEmpty { "♪" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onPlay, enabled = active && line.timeMs != null) {
+                    Icon(painterResource(R.drawable.ic_play), contentDescription = "Play from this line")
+                }
             }
-            VerticalDivider(Modifier.height(40.dp).padding(horizontal = 8.dp))
-            Text(
-                text = line.text.ifEmpty { "♪" },
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = onPlay, enabled = active && line.timeMs != null) {
-                Icon(painterResource(R.drawable.ic_play), contentDescription = "Play from this line")
+            if (expanded) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { onShift(-100) }) {
+                        Icon(painterResource(R.drawable.ic_remove), contentDescription = "Shift -100 ms")
+                    }
+                    IconButton(onClick = { onShift(100) }) {
+                        Icon(painterResource(R.drawable.ic_add), contentDescription = "Shift +100 ms")
+                    }
+                }
             }
         }
     }
