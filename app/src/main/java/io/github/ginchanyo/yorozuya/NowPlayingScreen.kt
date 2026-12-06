@@ -1,5 +1,7 @@
 package io.github.ginchanyo.yorozuya
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,13 +32,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +78,13 @@ fun NowPlayingScreen(
 
     val artwork = rememberArtwork(track.uri)
     // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
-    val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR })
+    val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR } )
+    // Smooth color change between tracks; Transparent (no artwork) fades out instead of jumping
+    val animatedColor by animateColorAsState(
+        targetValue = artworkColor ?: Color.Transparent,
+        animationSpec = tween(durationMillis = 600),
+        label = "nowBackground"
+    )
     // Poll the position faster while lyrics are shown, so the highlight doesn't lag behind.
     // DisposableEffect, not LaunchedEffect: onDispose resets the flag when the screen leaves composition
     // (tab switch), otherwise fast polling would stay on forever
@@ -115,20 +122,19 @@ fun NowPlayingScreen(
         LyricsCache.put(track.id, result)
         value = result
     }
+    val hasSynced = (lyrics as? LyricsResult.Found)?.synced != null
 
     // Box children are drawn in declaration order, each on top of the previous one:
     // background (artwork color or blurred artwork) -> scrim -> screen content.
     // matchParentSize - layers take the Box size without affecting it, the Column decides how big the Box is
     Box(modifier = modifier.fillMaxSize()) {
         // when over an enum must cover every entry (NONE -> {} included): a new entry won't compile until handled.
-        // Smart cast: after "!= null" artworkColor/artwork are non-null inside their branch
         when (background) {
-            NowBackground.COLOR -> if (artworkColor != null) {
+            NowBackground.COLOR -> {
                 Box(Modifier
                     .matchParentSize()
-                    .background(artworkColor))
+                    .background(animatedColor))
             }
-
             NowBackground.BLUR -> if (artwork != null) {
                 Image(
                     bitmap = artwork,
@@ -139,7 +145,6 @@ fun NowPlayingScreen(
                         .blur(40.dp)
                 )
             }
-
             NowBackground.NONE -> {}
         }
 
@@ -171,25 +176,28 @@ fun NowPlayingScreen(
                             contentDescription = "Edit lyrics"
                         )
                     }
-                    // Offset controls: -/+ by 100 ms, tap on the value resets it to 0
-                    IconButton(onClick = { onOffsetChange(offsetMs - 100) }) {
-                        Icon(
-                            painterResource(R.drawable.ic_remove),
-                            contentDescription = "Decrease offset"
+                    // The offset moves only timed lines: hidden for plain lyrics and while nothing is loaded
+                    if (hasSynced) {
+                        // Offset controls: -/+ by 100 ms, tap on the value resets it to 0
+                        IconButton(onClick = { onOffsetChange(offsetMs - 100) }) {
+                            Icon(
+                                painterResource(R.drawable.ic_remove),
+                                contentDescription = "Decrease offset"
+                            )
+                        }
+                        // %+.1f - always show the sign, one digit after the point: +0.3s, -0.5s
+                        Text(
+                            text = String.format(Locale.US, "%+.1fs", offsetMs / 1000.0),
+                            modifier = Modifier
+                                .clickable { onOffsetChange(0) }
+                                .padding(horizontal = 4.dp)
                         )
-                    }
-                    // %+.1f - always show the sign, one digit after the point: +0.3s, -0.5s
-                    Text(
-                        text = String.format(Locale.US, "%+.1fs", offsetMs / 1000.0),
-                        modifier = Modifier
-                            .clickable { onOffsetChange(0) }
-                            .padding(horizontal = 4.dp)
-                    )
-                    IconButton(onClick = { onOffsetChange(offsetMs + 100) }) {
-                        Icon(
-                            painterResource(R.drawable.ic_add),
-                            contentDescription = "Increase offset"
-                        )
+                        IconButton(onClick = { onOffsetChange(offsetMs + 100) }) {
+                            Icon(
+                                painterResource(R.drawable.ic_add),
+                                contentDescription = "Increase offset"
+                            )
+                        }
                     }
                 }
                 IconButton(

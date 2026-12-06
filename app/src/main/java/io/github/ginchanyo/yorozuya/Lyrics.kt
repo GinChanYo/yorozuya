@@ -117,10 +117,12 @@ suspend fun fetchLyrics(track: Track): LyricsResult {
                     else -> {
                         val bodyText = response.body.string()
                         val data = lyricsJson.decodeFromString<LrcLibResponse>(bodyText)
+                        val plain = data.plainLyrics?.takeIf { it.isNotBlank() }
+                        val synced = data.syncedLyrics?.takeIf { it.isNotBlank() }
                         when {
                             data.instrumental -> LyricsResult.Instrumental
-                            data.plainLyrics.isNullOrBlank() && data.syncedLyrics.isNullOrBlank() -> LyricsResult.NotFound
-                            else -> LyricsResult.Found(data.plainLyrics, data.syncedLyrics)
+                            plain == null && synced == null -> LyricsResult.NotFound
+                            else -> LyricsResult.Found(plain, synced)
                         }
                     }
                 }

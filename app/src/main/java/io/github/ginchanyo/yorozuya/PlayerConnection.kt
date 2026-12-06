@@ -201,6 +201,8 @@ fun rememberPlayerState(): PlayerState {
     // Player has no "position changed" callback (it would fire constantly), so position is polled every 500 ms, or every 100 ms while a screen sets fastPolling (lyrics shown).
     // Keys: restart when controller connects and on play/pause, so the value is fresh right after the change.
     // The loop ends by itself when the effect is cancelled (key change or screen leaves composition).
+    // While paused it reads once and stops: a paused position changes only through player events
+    // (seek, track change), and onEvents in the listener below covers those.
     // fastPolling set by screens that need a precise position (lyrics, editor): poll every 100 ms instead of 500
     LaunchedEffect(state.controller, state.isPlaying, state.fastPolling) {
         val mc = state.controller ?: return@LaunchedEffect
@@ -208,6 +210,7 @@ fun rememberPlayerState(): PlayerState {
             state.position = mc.currentPosition
             // duration is C.TIME_UNSET (negative) until the track is prepared; coerceAtLeast clamps it to 0
             state.duration = mc.duration.coerceAtLeast(0L)
+            if (!state.isPlaying) break
             // delay - suspends this coroutine only, the main thread keeps drawing (like await Task.Delay in C#).
             // 500.milliseconds - extension property turning Int into kotlin.time.Duration; clearer than bare 500
             // if is an expression, picks the interval
@@ -232,6 +235,13 @@ fun rememberPlayerState(): PlayerState {
                 val mc = future.get()
                 // object : Player.Listener { } - anonymous object implementing interface; only overridden methods react
                 mc.addListener(object : Player.Listener {
+                    // Called once after every batch of player events (seek, track change, ready, pause).
+                    // Keeps position/duration fresh while paused, when the polling loop above is stopped
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        state.position = player.currentPosition
+                        state.duration = player.duration.coerceAtLeast(0L)
+                    }
+
                     override fun onIsPlayingChanged(playing: Boolean) {
                         state.isPlaying = playing
                     }

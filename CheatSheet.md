@@ -170,6 +170,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `s.ifBlank { "♪" }` | The string itself, or the lambda's value if it is blank. |
 | `trim()`, `isNotBlank()` | Strip surrounding whitespace / has a non-space character. |
 | `takeIf { cond }` | The value if `cond` is true, otherwise `null`. With `?.`: `s?.takeIf { it != "x" }`. |
+| `x as? Type` | Safe cast: `null` instead of an exception when `x` isn't `Type` (C# `as`). Plain `as` throws (C# `(Type)x`). `(lyrics as? Found)?.synced != null`. |
+| `while (true) { ...; if (done) break; ... }` | Leave a loop early; `break` exits the innermost loop. |
 | `run { }` | Run block with object as `this`. |
 | `use { }` | Run block and close resource after (`using`). |
 | `text.lines()` | Split into lines; handles `\n` and `\r\n`. |
@@ -195,6 +197,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `remember(id) { if (id == null) flowOf(null) else dao.observe(id) }.collectAsState(initial = null)` | Observe a row of the current item: the key gives a new `Flow` when the item changes, `flowOf(null)` when there is none. |
 | `flow.first { cond }` | Suspend until the flow emits a matching value, return it. |
 | `CancellationException` | Thrown inside a coroutine when it is cancelled. A general `catch (e: Exception)` would swallow it: put `catch (e: CancellationException) { throw e }` before it. Catching only specific types (`IOException`, `SerializationException`) lets it pass by itself. |
+| (Media3) `Player.Listener.onEvents(player, events)` | Called once after every batch of player events (seek, track change, ready, pause); good place to refresh values that only change through events. |
 
 ## 4. Android platform
 
@@ -331,6 +334,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Dp`, `.dp` | Density-independent pixels: `16.dp`. |
 | `WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()` | Height of the system navigation/gesture bar as `Dp`. |
 | `Modifier.imePadding()` | Bottom padding = keyboard height, animated with the keyboard. Needed with edge-to-edge (`targetSdk` 35+), where `adjustResize` no longer shrinks the window. |
+| `val c by animateColorAsState(target, tween(600), label = "x")` | Color that moves smoothly to `target` (re-targets mid-animation). `import androidx.compose.animation.animateColorAsState`; `tween(ms)` from `animation.core`. Animate to `Color.Transparent`, not `null`. Also `animateFloatAsState`, `animateDpAsState`. |
 | `Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)` | Tell children these insets are already applied, so `imePadding()` doesn't add the navigation bar a second time. |
 
 ### Reorderable (`sh.calvin.reorderable`)
@@ -565,7 +569,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, loadUserLyrics, showLyrics, onToggleLyrics, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, lyrics toggle), `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState`: `LyricsCache` → `loadUserLyrics` (Room) → `fetchLyrics`. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, loadUserLyrics, showLyrics, onToggleLyrics, background)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, offset only for synced lyrics, lyrics toggle), Color background via `animateColorAsState`, `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState`: `LyricsCache` → `loadUserLyrics` (Room) → `fetchLyrics`. |
 | | `LyricsView(lyrics, positionMs: () -> Long, offsetMs, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast` over `timeMs + offsetMs`) bold/primary, auto-scrolled to a third of the height; tap a line → `onSeek(timeMs + offsetMs)`. Plain: scrolling `Box`. Other states: a short message. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get` and one item of `/api/search` (`albumName?`, `duration: Double` seconds). |
 | | `sealed interface LyricsSearchResult { Success(items), Error(message) }`, `searchLyrics(query)`, `parseSearchResponse(body)` | `/api/search?q=` on IO; empty list = nothing found. Parser is pure, tested in `LyricsSearchTest`. |
@@ -605,7 +609,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `playOrToggle(track, queue, source)` | List tap: same track + same source → pause/resume; same source → seek inside the queue; otherwise play the list from it. |
 | | `moveInQueue(oldOrder, from, to)` | Mirror a playlist drag onto the live queue, only if the queue is exactly that playlist. |
 | | `togglePlayPause()`, `next()`, `previous()`, `seekTo(ms)`, `toggleShuffle()`, `cycleRepeat()` | Controls. |
-| | `rememberPlayerState()` | Connect to service, listen, poll position every 500 ms, or 100 ms while `fastPolling`. |
+| | `rememberPlayerState()` | Connect to service, listen, poll position every 500 ms, or 100 ms while `fastPolling`; while paused reads once and stops, `onEvents` keeps position/duration fresh. |
 | | `repeatModeName(mode)` | `"Off"` / `"All"` / `"One"` for button text and messages. |
 | | `readQueueIds(p)` | Queue → list of MediaStore ids. |
 | `PlaybackService.kt` | `PlaybackService : MediaSessionService` | Owns `ExoPlayer` and `MediaSession`, notification, "Close" button. |

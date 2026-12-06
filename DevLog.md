@@ -1600,6 +1600,15 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - **Blank `""` lyrics from LRCLIB** counted as present (badge "Synced", tap cleared the field) → `takeIf { it.isNotBlank() }`.
 - **`val replaceText: (String) -> Unit { }`**: no `=` before the lambda, and declared in the dialog instead of the editor that owns the state.
 
+### Changed: quick fixes from the backlog
+- `fetchLyrics`: blank `plainLyrics` / `syncedLyrics` become `null` (`takeIf { it.isNotBlank() }`), so `Found` never carries `""`.
+- Now top row: offset −/value/+ shown only when the lyrics are synced (`hasSynced = (lyrics as? LyricsResult.Found)?.synced != null`); ✏️ stays.
+- Position polling stops while paused: the loop reads once and `break`s when `!isPlaying` (the effect restarts on play). A paused position changes only through events, so `Player.Listener.onEvents` updates `position` / `duration` after every event batch (seek, track change, ready).
+- Now background in Color mode: `animateColorAsState(artworkColor ?: Color.Transparent, tween(600))` — the color flows between tracks and fades out for a track without artwork.
+
+### Bugs fixed during development
+- **`if (hasSynced) {` added above the old offset buttons** without removing them or closing the brace: two "−" buttons, and the rest of the screen ended up inside the top row → "Unresolved reference 'LyricsView'" far from the real mistake.
+
 ### Known issues / next steps
 - Fetched LRCLIB lyrics are not stored on disk: after a restart they need the network again (IDEAS #16).
 - User lyrics and offsets are not in the backup yet.

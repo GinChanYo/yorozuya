@@ -181,7 +181,7 @@ The order shifted: cover art (planned for 0.3) was started right after 0.1, so i
 * `cover.jpg` / `folder.jpg` fallback (step 2 of "Album art search order")
 * Coil 3 for loading and caching artwork (now every row re-reads its cover after scrolling back)
 * Title/artist/artwork in the notification for untagged files (`MediaMetadata` on `MediaItem`)
-* Open issues from DevLog: empty filter result hint, poll loop runs while paused, `STATE_ENDED` after the last track, `loadTracks` on the main thread
+* Open issues from DevLog: empty filter result hint, ✅ poll loop runs while paused (2026-12-06), `STATE_ENDED` after the last track, `loadTracks` on the main thread
 
 ### Done beyond the plan
 
@@ -216,6 +216,7 @@ Not in any list:
   * ✅ Stage 4: LRCLIB search dialog, paste, open `.lrc`, clear (2026-12-06)
 * ✅ Portrait lock + navigation state in `rememberSaveable` (2026-12-06)
 * ✅ Keyboard no longer covers the editor text (`imePadding`) (2026-12-06)
+* ✅ Polish: offset buttons only for synced lyrics, blank LRCLIB fields treated as missing, animated Color background (2026-12-06)
 
 ## Version 0.4 — metadata fixing and online cover art
 
