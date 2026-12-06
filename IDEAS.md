@@ -15,3 +15,4 @@
 13. Listening statistics: hours listened, most played tracks/artists. Needs a new table and events from the service on every track change; the base for the achievement system (#11). Library statistics (already loaded data) go to Settings instead.
 14. *Planned in 0.3 (lyrics editor: Plain + Synced tabs, tap-to-stamp) → DECISIONS.md*
 15. "Fetch all" button on the "Now" tab: fetch cover art and lyrics online for the current track in one tap.
+16. Offline LRCLIB lyrics: store fetched lyrics on disk (Room table or files), so tracks show lyrics without network after a restart. Right now only user lyrics (`user_lyrics`) survive; LRCLIB results live in the in-memory `LyricsCache`. Fits together with "Fetch all" (#15), which could download everything ahead of time.

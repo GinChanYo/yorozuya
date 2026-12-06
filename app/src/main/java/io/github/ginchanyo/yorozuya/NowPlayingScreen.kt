@@ -60,6 +60,7 @@ fun NowPlayingScreen(
     offsetMs: Long,
     onOffsetChange: (Long) -> Unit,
     onEditLyrics: () -> Unit,
+    loadUserLyrics: suspend (Long) -> UserLyricsEntity?,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
     background: NowBackground,
@@ -102,6 +103,14 @@ fun NowPlayingScreen(
         // Reset it, or the old lyrics stay on screen until the new ones arrive
         value = LyricsResult.Loading
         // Back on the main thread after fetchLyrics, so touching LyricsCache here is safe
+        val user = loadUserLyrics(track.id)
+        // User lyrics saved from the editor win over LRCLIB
+        if (user != null) {
+            val userResult = LyricsResult.Found(plain = user.plain, synced = user.synced)
+            LyricsCache.put(track.id, userResult)
+            value = userResult
+            return@produceState
+        }
         val result = fetchLyrics(track)
         LyricsCache.put(track.id, result)
         value = result

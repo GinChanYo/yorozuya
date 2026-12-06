@@ -489,6 +489,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     onEditLyrics = { lyricsEditorTrackId = currentTrack?.id },
                     showLyrics = showLyrics,
                     onToggleLyrics = { showLyrics = !showLyrics },
+                    loadUserLyrics = { id -> userLyricsDao.get(id) },
                     background = themeSettings.nowBackground,
                     onToggleFavorite = { currentTrack?.let { toggleFavorite(it.id) } }
                 )
