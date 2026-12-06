@@ -24,6 +24,11 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 // MediaSessionService - ready template made by Google, that calls foreground-service and draws notification with buttons
 // MediaSession - wrapper above player, that makes it accessible from outside: in system, via notification bar, using Bluetooth control and etc
@@ -159,6 +164,36 @@ class PlaybackService : MediaSessionService() {
 
     // Handler bound to the main thread's message queue
     private val mainHandler = Handler(Looper.getMainLooper())
+    // Coroutines of the service. Main: the player may be touched only from the main thread (loadTracks moves
+    // its own heavy part to IO). SupervisorJob: one failed coroutine doesn't cancel the others.
+    // Cancelled in onDestroy, so nothing wakes up later and touches the released player
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    // An item restored from ids has no title: take it from the library. An item that already has one
+    // (a queue started from the app) or whose file is gone stays as it is
+    private fun withMetadata(item: MediaItem, byId: Map<String, Track>): MediaItem {
+        if (item.mediaMetadata.title != null) return item
+        return byId[item.mediaId]?.toMediaItem() ?: item
+    }
+
+    // A queue restored from ids has no titles, so untagged files show an empty notification.
+    // Fill them from MediaStore in the background. Same uri = ExoPlayer updates the items in place,
+    // playback isn't interrupted
+    private fun fillRestoredMetadata() {
+        if (player.mediaItemCount == 0) return
+        serviceScope.launch {
+            // associateBy - list -> map by key (LINQ ToDictionary); key is a String like mediaId
+            val byId = loadTracks(this@PlaybackService).associateBy { it.id.toString() }
+            // Read the queue only now: the user may have started a new one while the library was loading
+            val items = readItems(player)
+            val filled = items.map { withMetadata(it, byId) }
+            // One call = one queue update for the UI and the notification, not one per item.
+            // MediaItem compares by content: nothing to fill -> no update at all
+            if (filled != items) player.replaceMediaItems(0, items.size, filled)
+            // The order before shuffle too, or turning shuffle off would bring the untitled items back
+            originalOrder = originalOrder.map { withMetadata(it, byId) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -251,6 +286,8 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
+        // After restoreState and the listener: only fills titles into the restored queue
+        fillRestoredMetadata()
     }
 
     // inner class - nested class that holds reference to outer PlaybackService, so it can use stopCommand and stopSelf()
@@ -330,6 +367,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     override fun onDestroy() {
+        serviceScope.cancel()
         // Last save before the player is released (after release it can't be read anymore)
         saveState()
         // "run" yet another scope function like "let" but in it object becomes "this", that's why I'm writing plain

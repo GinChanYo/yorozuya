@@ -78,15 +78,8 @@ class PlayerState(private val prefs: SharedPreferences) {
         // "?: return" - not connected yet, nothing to control
         val mc = controller ?: return
         mc.setMediaItems(
-            // map - LINQ Select: Track -> MediaItem
-            tracks.map {
-                // mediaId - our own label for the item (MediaStore id as text), so any
-                // controller can tell which track is playing without relying on list indices
-                MediaItem.Builder()
-                    .setUri(it.uri)
-                    .setMediaId(it.id.toString())
-                    .build()
-            },
+            // Track::toMediaItem - function reference (like dao::get), builds MediaItem with metadata
+            tracks.map(Track::toMediaItem),
             // which item to start from, and from which millisecond inside of it
             startIndex,
             0L
