@@ -158,4 +158,32 @@ class LyricsEditorModelTest {
             result
         )
     }
+
+    @Test
+    fun `lrc file starts with tags from the track`() {
+        val result = buildLrcFile("Title", "Artist", "Album", "[00:01.00] First")
+        assertEquals("[ti:Title]\n[ar:Artist]\n[al:Album]\n[00:01.00] First", result)
+    }
+
+    // Untagged files: no artist/album -> no empty [ar:]/[al:] lines
+    @Test
+    fun `null or blank artist and album give no tag lines`() {
+        assertEquals("[ti:Title]\nFirst", buildLrcFile("Title", null, null, "First"))
+        assertEquals("[ti:Title]\nFirst", buildLrcFile("Title", " ", "", "First"))
+    }
+
+    // Tags pasted into the editor are replaced by the ones built from the track, not duplicated
+    @Test
+    fun `old metadata tags in the text are not duplicated`() {
+        val result = buildLrcFile("Title", "Artist", null, "[ti:Old]\n[ar:Old]\n[00:01.00] First")
+        assertEquals("[ti:Title]\n[ar:Artist]\n[00:01.00] First", result)
+    }
+
+    // Body goes through the editor model: trimmed lines, trailing blank lines dropped
+    @Test
+    fun `lrc body is normalized and has no trailing newline`() {
+        val result = buildLrcFile("Title", null, null, "  [00:01.00]   First  \n\n\n")
+        assertEquals("[ti:Title]\n[00:01.00] First", result)
+        assertEquals("[ti:Title]", buildLrcFile("Title", null, null, ""))
+    }
 }

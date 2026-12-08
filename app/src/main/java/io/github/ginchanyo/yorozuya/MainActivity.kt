@@ -332,7 +332,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }
     // CreateDocument - system "Save as" dialog; no storage permission needed, the user picks the place.
-    // The lambda gets the chosen file's Uri, or null if the dialog was cancelled
+    // The lambda gets the chosen file's Uri, or null if the dialog was canceled
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -342,7 +342,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 val text = backupJson.encodeToString(buildBackup(favoriteDao, playlistDao, tracksById))
                 // Writing a file is blocking disk work - move it off the main (UI) thread
                 withContext(Dispatchers.IO) {
-                    val stream = context.contentResolver.openOutputStream(uri) ?: error("Can't open file")
+                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
                     stream.use { it.write(text.toByteArray()) }
                 }
                 showMessage("Backup saved")

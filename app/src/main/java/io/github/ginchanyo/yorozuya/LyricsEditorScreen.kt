@@ -112,7 +112,7 @@ fun LyricsEditorScreen(
 
     // System file picker for .lrc files; lives here because only the editor uses it.
     // The lambda gets the chosen file's Uri, or null if the picker was cancelled
-    val lrcLauncher = rememberLauncherForActivityResult(
+    val lrcImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -134,6 +134,28 @@ fun LyricsEditorScreen(
                 throw e
             } catch (e: Exception) {
                 showMessage("Can't open file: ${e.message}")
+            }
+        }
+    }
+
+    // System "Save as" dialog for .lrc; octet-stream so the provider doesn't append .txt.
+    val lrcExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val lrc = buildLrcFile(track.title, track.artist, track.album, text)
+                // Writing a file is blocking disk work - move it off the main (UI) thread
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
+                    stream.use { it.write(lrc.toByteArray()) }
+                }
+                showMessage("Lyrics exported")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Export failed: ${e.message}")
             }
         }
     }
@@ -223,10 +245,19 @@ fun LyricsEditorScreen(
                         )
                     }
                     // .lrc has no standard MIME type, so any file is allowed
-                    IconButton(onClick = { lrcLauncher.launch(arrayOf("*/*")) }) {
+                    IconButton(onClick = { lrcImportLauncher.launch(arrayOf("*/*")) }) {
                         Icon(
                             painter = painterResource(R.drawable.ic_folder_open),
                             contentDescription = "Open .lrc file"
+                        )
+                    }
+                    IconButton(
+                        onClick = { lrcExportLauncher.launch(track.fileName.substringBeforeLast('.') + ".lrc") },
+                        enabled = text.isNotBlank()
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_save),
+                            contentDescription = "Save .lrc file"
                         )
                     }
                     // Clear sits on the far right, away from the other buttons, so it's harder to hit by accident

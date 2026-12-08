@@ -57,3 +57,24 @@ fun editorTextToFound(text: String): LyricsResult.Found? {
         LyricsResult.Found(plain = normalized, synced = null)
     }
 }
+
+// Formats .lrc content with optional artist/album tags and re-normalized lines (plain text passes through too).
+// Separate fields avoid android.net.Uri dependencies in unit tests
+fun buildLrcFile(
+    title: String,
+    artist: String?,
+    album: String?,
+    text: String
+): String {
+    val headers = listOfNotNull(
+        "[ti:$title]",
+        artist?.takeIf { it.isNotBlank() }?.let { "[ar:$it]" },
+        album?.takeIf { it.isNotBlank() }?.let { "[al:$it]" }
+    )
+    val body = editorLinesToText(textToEditorLines(text))
+    return if (body.isEmpty()) {
+        headers.joinToString("\n")
+    } else {
+        (headers + body).joinToString("\n")
+    }
+}
