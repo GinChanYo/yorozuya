@@ -1645,3 +1645,37 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - 0.3: "Discard changes?" dialog, warning about unstamped lines, export `.lrc`, user lyrics + offsets in the backup, pause lyrics auto-scroll while dragging.
 - Notification artwork for files without embedded art comes with 0.4 (`cover.jpg`, online covers).
 
+## 2026-12-08 — Finishing 0.3: auto-scroll pause, editor dialogs, `.lrc` export, lyrics in the backup
+
+### Changed: lyrics auto-scroll pauses while the user drags the list
+- `LyricsView` (synced): `listState.interactionSource.collectIsDraggedAsState()` → `isDragged`. Not `isScrollInProgress`: it is also `true` during our own `animateScrollToItem`, so "user scrolls" and "we scroll" couldn't be told apart.
+- `userScrolling` (`remember(lyrics)`): `LaunchedEffect(isDragged)` sets it `true` while dragged and back to `false` 3 s after release (`delay`). A new drag changes the key and cancels the pending `delay` by itself.
+- `userScrolling` is a key of the scroll effect: when the pause ends, the list jumps back to the current line right away instead of waiting for the next one. A tap on a line (seek) isn't a drag, so it still scrolls at once.
+
+### Added: "Discard changes?" in the lyrics editor
+- `requestClose` lambda used by ✕ and `BackHandler`: text unchanged (`text != initialText` is false) → close at once, otherwise an `AlertDialog` (Discard / Keep editing). Flag `showDiscardDialog` in `rememberSaveable`. While the dialog is open, system back closes only the dialog (`onDismissRequest`).
+
+### Added: warning on ✓ about unstamped lines
+- `requestSave` on ✓: some lines stamped **and** some not → `AlertDialog` "N lines have no timestamp and won't be shown in synced lyrics" (Now drops lines without a timestamp). **Save anyway** → `onSave(text)`; **Stamp them** → Synced tab, `activeIndex` = first unstamped line (`indexOfFirst`, the existing `LaunchedEffect(activeIndex)` scrolls to it), `adjustIndex` reset. Text without any stamp saves as plain without asking. Singular "1 line has".
+
+### Added: export `.lrc` from the editor
+- `buildLrcFile(title, artist, album, text)` in `LyricsEditorModel.kt`: `[ti:]`, then `[ar:]` / `[al:]` only when not blank (`listOfNotNull` + `takeIf`), then the editor text normalized through `textToEditorLines` → `editorLinesToText` (old metadata tags dropped, lines trimmed, no trailing newline). Takes plain fields, not a `Track`: `android.net.Uri` inside `Track` is a stub in JVM tests. +4 tests (22 in `LyricsEditorModelTest`).
+- Exports the current editor text (unsaved edits included; the offset is already baked in).
+- `lrcExportLauncher` = `CreateDocument("application/octet-stream")` (with `text/plain` the provider may append `.txt` → `song.lrc.txt`); suggested name = audio file name with `.lrc` (`song.mp3` → `song.lrc`): players pick up a sidecar `.lrc` with the same name. Written as UTF-8 off the main thread. Button `ic_save` after "open `.lrc`", enabled on non-blank text. `lrcLauncher` renamed to `lrcImportLauncher`.
+
+### Added: user lyrics and offsets in the backup
+- `BackupFile.lyrics: List<BackupLyrics(track: BackupTrackRef, plain?, synced?)>` and `offsets: List<BackupOffset(track, offsetMs: Long)>`: two lists like the two tables (an offset also exists for LRCLIB lyrics). `BACKUP_VERSION` stays 1: old files read the new fields as empty (defaults), old app versions skip them (`ignoreUnknownKeys`).
+- DAOs: `getAll()` and `insertIfAbsent` (`@Insert(IGNORE)`; the lyrics one returns `Long`) in `UserLyricsDao` and `LyricsOffsetDao`.
+- `buildBackup` / `restoreBackup` take both DAOs. Import: tracks found by `TrackMatcher` like favorites; **what is already on the device wins**, so an old backup can't undo fresh edits. A really inserted lyrics row → `LyricsCache.remove(id)`, so Now shows it without a restart (offsets come through a `Flow` anyway). Counted into `matched` / `missing`.
+
+### Bugs fixed during development
+- **`requestClose` written but not used**: ✕ and `BackHandler` still called `onClose`.
+- **`backupJson.encodeToString(buildLrcFile(...))`**: encoding a `String` as JSON wraps it in quotes and turns line breaks into `\n`.
+- **`onClick = exportLrc`** (a launcher, not a function) and then **`onClick = { lrcExportLauncher }`**: compiles, but only mentions the object → nothing happens. Needs `.launch(name)`.
+- **`getAll(trackId: Long): UserLyricsEntity?`** / **`: LyricsOffsetDao`**: "all rows" takes no parameter and returns a list of entities.
+- **Offsets built as `BackupLyrics(entity.plain, ...)`**: copy-paste from the lyrics line.
+
+### Known issues / next steps
+- `CreateDocument` never overwrites: a second export into the same folder gives `song (1).lrc` (tapping the existing file in the dialog doesn't work on the test phone). Fix: a lyrics folder (`OpenDocumentTree` + persistable permission), deferred.
+- The `.lrc` export opens the stream with the default `"w"` mode, which may not truncate an existing file; `"wt"` like the backup export.
+- 0.3 is complete: next is the 0.3.0 release.

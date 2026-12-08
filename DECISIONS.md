@@ -56,12 +56,13 @@ The mini player sits in `bottomBar` above `NavigationBar`, not on top of a scree
 
 ### Backup: what is saved and how tracks are found again
 
-* **Content:** Favorites and playlists with their order. Theme and folder filter are not included — they take a minute to set again by hand.
+* **Content:** Favorites and playlists with their order; user lyrics from the editor and manual lyrics offsets (since 2026-12-08, as two lists like the two tables). Theme and folder filter are not included — they take a minute to set again by hand.
 * **Track identity:** MediaStore ids are assigned anew on every phone, so each track is saved as folder + file name + title/artist/duration. On restore: folder + file name → file name alone → tags (title + artist + duration in seconds). The last two accept only a single candidate: skipping a track is better than restoring the wrong one.
 * **No 4th rule (same folder + exact duration).** It only covers "renamed an untagged file" (MediaStore puts the file name into `TITLE` when there is no tag, so name and "tag" change together) and adds another way to match the wrong file. The real fix is the metadata override table: with real tags the third rule works.
 * **Where the file goes:** the system file dialog (SAF `CreateDocument` / `OpenDocument`), no storage permission. Not app storage — it would be deleted together with the app.
 * **Format:** JSON via kotlinx.serialization (worked with AGP 9; the fallback was the built-in `org.json`). A `version` field (`BACKUP_VERSION`) at the top so older files can still be read after the format changes; `encodeDefaults = true`, otherwise a field equal to its default — the version included — isn't written at all.
-* **Merge, not replace.** Nothing is deleted. Existing favorites are skipped, a playlist with the same name is extended at the end instead of duplicated, so importing twice changes nothing and a re-import repairs a playlist after a renamed file. Replace would need a confirmation and could still wipe data by mistake.
+* **Merge, not replace.** Nothing is deleted. Existing favorites are skipped, a playlist with the same name is extended at the end instead of duplicated, so importing twice changes nothing and a re-import repairs a playlist after a renamed file. Replace would need a confirmation and could still wipe data by mistake. User lyrics and offsets already on the device win over the file: an old backup can't undo fresh edits.
+* **Format version only for incompatible changes.** New fields with defaults keep `BACKUP_VERSION` at 1: old files read them as empty, older app versions skip them (`ignoreUnknownKeys`).
 
 ### Rows for missing tracks are kept
 
@@ -110,7 +111,7 @@ Sections:
 
 **Background from the artwork, on the whole Now screen.** A Settings → Appearance option: None, Color (`androidx.palette`, `vibrantSwatch ?: dominantSwatch`) or Blur (`Modifier.blur`, available on our minSdk 33). Palette over MaterialKolor's `ImageBitmap.themeColor`, which is deprecated in 6.0 and removed in 7.0. Readability comes from a scrim — the theme `surface` at 0.6 alpha over the background — so text keeps the theme colors in light and dark mode. Palette runs only in Color mode.
 
-**Manual offset is saved per track, in Room.** Fine-tuning a sync takes effort, so it must survive restarts: table `lyrics_offsets(trackId, offsetMs)`, keyed like favorites, no row = 0 (setting 0 deletes the row). The database is the only source of truth — `AppScaffold` observes the current track's offset as a `Flow` and passes value + callback to the screen, the same pattern as favorites. `offsetMs > 0` = lyrics appear later; highlight and tap-to-seek both use `timeMs + offsetMs`. Controls (`−` / value / `+`, 100 ms) sit in the top row in lyrics mode. Not in the backup yet.
+**Manual offset is saved per track, in Room.** Fine-tuning a sync takes effort, so it must survive restarts: table `lyrics_offsets(trackId, offsetMs)`, keyed like favorites, no row = 0 (setting 0 deletes the row). The database is the only source of truth — `AppScaffold` observes the current track's offset as a `Flow` and passes value + callback to the screen, the same pattern as favorites. `offsetMs > 0` = lyrics appear later; highlight and tap-to-seek both use `timeMs + offsetMs`. Controls (`−` / value / `+`, 100 ms) sit in the top row in lyrics mode. In the backup since 2026-12-08.
 
 **Built-in lyrics editor, not only an offset.** A single offset can't fix lyrics whose lines drift apart, are missing or are wrong, so the app gets a full editor (concept: `conceptArt/LyricsEditor.png`). A screen over the tabs, opened from the "Now" top row in lyrics mode, with ✕ / ✓ and two tabs. **Plain:** the whole text in one editable field — paste found lyrics, edit, Enter separates song lines; search, select all and paste at the bottom. **Synced:** one card per line (stopwatch + time, text, ▶ to play from it) and player controls at the bottom; while the song plays, a tap on a line's stopwatch stamps it with the current position. The tap-to-stamp workflow is borrowed from a lyrics app used before; the README credits the inspirations. The offset stays as the quick fix for lyrics that are only shifted as a whole.
 
@@ -118,9 +119,15 @@ Sections:
 
 **The editor drives playback itself.** Stamping and seeking are inactive until the edited track is started from the editor's own ▶ (seek inside the current queue; if the track isn't there, a message — the user's queue is never replaced). While the session runs the track **pauses at its end** instead of moving on: `pauseAtEndOfMediaItems` exists only on the service's ExoPlayer, so the UI sets it through a custom session command (same mechanism as the notification's Close button). No repeat mode: it would change a visible user setting. The notification's "next" can still switch tracks, so the session is active only while the playing track is the edited one. Stamps read the exact `controller.currentPosition`, not the polled value.
 
-**Storage: a Room table of user lyrics.** `user_lyrics(trackId, plain, synced)`; any stamped line → saved as `synced`, otherwise `plain`; empty text deletes the row (back to LRCLIB). Now reads `LyricsCache` → `user_lyrics` → LRCLIB. The offset is **baked in when the editor opens** (the editor shows what is heard), ✓ deletes the offset row, ✕ changes nothing. LRC metadata tags are not stored (not used for display; an `.lrc` export can generate them from the track tags). Export to `.lrc` / embedding later.
+**Storage: a Room table of user lyrics.** `user_lyrics(trackId, plain, synced)`; any stamped line → saved as `synced`, otherwise `plain`; empty text deletes the row (back to LRCLIB). Now reads `LyricsCache` → `user_lyrics` → LRCLIB. The offset is **baked in when the editor opens** (the editor shows what is heard), ✓ deletes the offset row, ✕ changes nothing. LRC metadata tags are not stored (not used for display; the `.lrc` export generates them from the track tags). Embedding into the audio file later.
 
 **Search and import in the editor.** LRCLIB `/api/search` with an editable query in a dialog (helps untagged files): a list to pick from, versions whose duration is more than 2 s off are dimmed, a pick replaces the text. The Plain tab also pastes from the clipboard and opens an `.lrc` file through the system picker (`READ_MEDIA_AUDIO` doesn't cover `.lrc`; any MIME type allowed since `.lrc` has none, files over 1 MB refused). "Select all" was replaced by "Clear": the text field already selects all on long press. Fetched LRCLIB lyrics stay in memory only (offline storage: IDEAS #16).
+
+**Editor safety dialogs.** ✕ / back ask "Discard changes?" only when the text differs from what the editor opened with — asking when nothing can be lost is just noise. ✓ warns when synced lyrics still have unstamped lines (Now drops lines without a timestamp, they would vanish silently); "Stamp them" jumps to the first one on the Synced tab. Plain text without any stamp saves without asking.
+
+**Export `.lrc`: the editor text, named after the audio file.** The export writes what is in the editor (unsaved edits included, the offset is already baked in) with `[ti:]` / `[ar:]` / `[al:]` from the track. The suggested name is the audio file's (`song.mp3` → `song.lrc`) instead of "Artist - Title.lrc": many players pick up a `.lrc` with the same name next to the audio, and untagged files still get a sensible name. MIME `application/octet-stream`, because with `text/plain` the provider may append `.txt`. Known limit: the system "Save as" dialog never overwrites (a second export gives `song (1).lrc`); a lyrics folder chosen once (`OpenDocumentTree`) would allow overwriting — deferred.
+
+**Lyrics auto-scroll pauses while the user drags.** Detected with the list's `interactionSource` (`collectIsDraggedAsState`), not `isScrollInProgress`, which is also true during the app's own scroll animation. The pause lasts 3 s after release (time to read ahead or tap a line), then the list returns to the current line at once.
 
 **Pure logic gets unit tests.** Parsing (`parseSyncedLyrics`) has no Android dependencies, so it is tested with JUnit in `src/test` on the JVM, without a device.
 
@@ -228,7 +235,7 @@ Not in any list:
 * Shuffle that reorders the visible queue, original order restored on "off" and after a restart (see "Shuffle reorders the real queue")
 * Queue tab dropdown: All songs / Favorites / playlists, playing list shows the real queue, others dimmed, the playing list remembered after a restart (see "Queue tab: one list at a time")
 
-## Version 0.3 — synchronized lyrics (almost done)
+## Version 0.3 — synchronized lyrics (done, release pending)
 
 * ✅ LRCLIB search, in-memory cache (see "Lyrics: plain OkHttp, state on the Now screen")
 * ✅ Lyrics shown instead of the cover (tap or top-row button), "Now" layout after the concept art
@@ -236,17 +243,17 @@ Not in any list:
 * ✅ Synced display on the "Now" tab: highlight the current line, auto-scroll, tap a line to seek
 * ✅ Background from the artwork: None / Color (Palette) / Blur, in Settings → Appearance
 * ✅ Manual lyrics offset adjustment, saved per track (see "Manual offset is saved per track, in Room")
-* Lyrics editor: Plain + Synced tabs, tap-to-stamp, edited lyrics saved locally (see "Built-in lyrics editor, not only an offset")
+* ✅ Lyrics editor: Plain + Synced tabs, tap-to-stamp, edited lyrics saved locally (see "Built-in lyrics editor, not only an offset")
   * ✅ Stage 1: screen over the tabs, Plain tab (2026-12-05)
   * ✅ Stage 2: model + tests, Synced tab with cards, tap-to-stamp, editor player bar (2026-12-06)
   * ✅ Stage 2 polish: fine-tune a stamp ±100 ms (reaction-time lead not needed, tested) (2026-12-06)
   * ✅ Stage 3: save in Room, offset baked in, Now reads user lyrics first (2026-12-06)
   * ✅ Stage 4: LRCLIB search dialog, paste, open `.lrc`, clear (2026-12-06)
-  * "Discard changes?" dialog on ✕ / back when the text changed
-  * Warning on ✓ about unstamped lines in synced lyrics
-  * Export `.lrc` (`CreateDocument`, `[ti:]`/`[ar:]`/`[al:]` from the track tags)
-* User lyrics and offsets in the backup (by `relativePath` + `fileName`, like favorites)
-* Pause lyrics auto-scroll while the user drags the list
+  * ✅ "Discard changes?" dialog on ✕ / back when the text changed (2026-12-08)
+  * ✅ Warning on ✓ about unstamped lines in synced lyrics (2026-12-08)
+  * ✅ Export `.lrc` (`CreateDocument`, `[ti:]`/`[ar:]`/`[al:]` from the track tags, named after the audio file) (2026-12-08)
+* ✅ User lyrics and offsets in the backup (by `relativePath` + `fileName`, like favorites) (2026-12-08)
+* ✅ Pause lyrics auto-scroll while the user drags the list (2026-12-08)
 * ✅ Polish: offset buttons only for synced lyrics, blank LRCLIB fields treated as missing, animated Color background (2026-12-06)
 
 ### Done beyond the plan
@@ -273,6 +280,7 @@ Everything about fetching what a file lacks and remembering it.
 * Text options row in lyrics mode: alignment, font, size
 * Embed lyrics into the audio file (IDEAS #8)
 * Find a sidecar `.lrc` next to the audio file automatically
+* Lyrics folder chosen once (`OpenDocumentTree`): `.lrc` export overwrites `song.lrc` instead of creating `song (1).lrc`
 * Encodings besides UTF-8 for `.lrc` files (Shift-JIS, GBK)
 
 ## Version 0.6 — managing the music
