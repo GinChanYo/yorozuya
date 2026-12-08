@@ -79,6 +79,7 @@ fun LyricsEditorScreen(
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
     var adjustIndex: Int? by rememberSaveable { mutableStateOf(null) }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var showUnstampedDialog by rememberSaveable { mutableStateOf(false) }
     // Search, paste, open file and clear all swap the whole text: old line indexes would point at other lines
     val replaceText: (String) -> Unit = { new ->
         text = new
@@ -91,6 +92,15 @@ fun LyricsEditorScreen(
             showDiscardDialog = true
         } else {
             onClose()
+        }
+    }
+    // ✓ warns when synced lyrics still have unstamped lines: Now drops lines without a timestamp
+    val requestSave: () -> Unit = {
+        val unstamped = lines.count { it.timeMs == null }
+        if (lines.any { it.timeMs != null } && unstamped > 0) {
+            showUnstampedDialog = true
+        } else {
+            onSave(text)
         }
     }
 
@@ -173,7 +183,7 @@ fun LyricsEditorScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                 ) { Text("Synced") }
             }
-            IconButton(onClick = { onSave(text) }) {
+            IconButton(onClick = requestSave) {
                 Icon(painterResource(R.drawable.ic_check), contentDescription = "Apply")
             }
         }
@@ -304,6 +314,38 @@ fun LyricsEditorScreen(
             dismissButton = {
                 TextButton(onClick = { showDiscardDialog = false }) {
                     Text("Keep editing")
+                }
+            }
+        )
+    }
+
+    if (showUnstampedDialog) {
+        val unstampedCount = lines.count { it.timeMs == null }
+        AlertDialog(
+            onDismissRequest = { showUnstampedDialog = false },
+            title = { Text("Unstamped lines") },
+            text = {
+                Text(if(unstampedCount == 1) "1 line has" else "$unstampedCount lines have no timestamp and won't be shown in synced lyrics.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUnstampedDialog = false
+                    onSave(text)
+                }) {
+                    Text("Save anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val firstUnstamped = lines.indexOfFirst { it.timeMs == null }
+                    showUnstampedDialog = false
+                    tab = 1
+                    if (firstUnstamped >= 0) {
+                        activeIndex = firstUnstamped
+                    }
+                    adjustIndex = null
+                }) {
+                    Text("Stamp them")
                 }
             }
         )
