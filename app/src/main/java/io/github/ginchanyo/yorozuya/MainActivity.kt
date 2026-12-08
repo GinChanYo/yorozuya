@@ -321,7 +321,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 }
 
                 val backup = backupJson.decodeFromString<BackupFile>(text)
-                val result = restoreBackup(backup, favoriteDao, playlistDao, allTracks)
+                val result = restoreBackup(backup, favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, allTracks)
 
                 showMessage("Restored ${result.playlists} playlists, ${result.matched} tracks, ${result.missing} not found")
             } catch (e: CancellationException) {
@@ -339,7 +339,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val text = backupJson.encodeToString(buildBackup(favoriteDao, playlistDao, tracksById))
+                val text = backupJson.encodeToString(buildBackup(favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, tracksById))
                 // Writing a file is blocking disk work - move it off the main (UI) thread
                 withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")

@@ -2,8 +2,10 @@ package io.github.ginchanyo.yorozuya
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-// Version of the file format, not of the app. Bumped only when the structure changes,
-// so a future import can tell "old file - read it the old way"
+
+// Version of the file format, not of the app. Bumped only on an incompatible change,
+// so a future import can tell "old file - read it the old way". New fields with defaults don't need it:
+// old files read them as empty, and old app versions skip them (ignoreUnknownKeys)
 const val BACKUP_VERSION = 1
 
 @Serializable
@@ -11,7 +13,9 @@ data class BackupFile(
     val version: Int = BACKUP_VERSION,
     val exportedAt: Long = System.currentTimeMillis(),
     val favorites: List<BackupTrackRef> = emptyList(),
-    val playlists: List<BackupPlaylist> = emptyList()
+    val playlists: List<BackupPlaylist> = emptyList(),
+    val lyrics: List<BackupLyrics> = emptyList(),
+    val offsets: List<BackupOffset> = emptyList()
 )
 
 // How a track is identified across devices: MediaStore id is useless on another phone,
@@ -32,6 +36,21 @@ data class BackupPlaylist(
     val tracks: List<BackupTrackRef> = emptyList()
 )
 
+// Lyrics saved from the editor; one of plain/synced is null, like in UserLyricsEntity
+@Serializable
+data class BackupLyrics(
+    val track: BackupTrackRef,
+    val plain: String?,
+    val synced: String?
+)
+
+// Manual lyrics offset of a track (also for LRCLIB lyrics, so it is separate from BackupLyrics)
+@Serializable
+data class BackupOffset(
+    val track: BackupTrackRef,
+    val offsetMs: Long
+)
+
 // Extension function: called like a method of Track - track.toRef().
 // Expression body (= ...) instead of { return ... } - for a function that is a single expression
 fun Track.toRef() = BackupTrackRef(
@@ -49,6 +68,8 @@ fun Track.toRef() = BackupTrackRef(
 suspend fun buildBackup(
     favoriteDao: FavoriteDao,
     playlistDao: PlaylistDao,
+    lyricsDao: UserLyricsDao,
+    offsetDao: LyricsOffsetDao,
     tracksById: Map<Long, Track>
 ): BackupFile {
     // getAll() is already sorted by position, so list order = favorites order; positions themselves aren't saved
@@ -60,7 +81,14 @@ suspend fun buildBackup(
             tracks = playlistDao.getTrackIds(playlist.id).mapNotNull { tracksById[it]?.toRef() }
         )
     }
-    return BackupFile(favorites = favorites, playlists = playlists)
+    // let - runs the block only for a non-null track, so rows of missing files are dropped by mapNotNull
+    val lyrics = lyricsDao.getAll().mapNotNull { entity ->
+        tracksById[entity.trackId]?.let { BackupLyrics(it.toRef(), entity.plain, entity.synced) }
+    }
+    val offsets = offsetDao.getAll().mapNotNull { entity ->
+        tracksById[entity.trackId]?.let { BackupOffset(it.toRef(), entity.offsetMs) }
+    }
+    return BackupFile(favorites = favorites, playlists = playlists, lyrics = lyrics, offsets = offsets)
 }
 
 val backupJson = Json {
@@ -91,16 +119,19 @@ class TrackMatcher(library: List<Track>) {
         "${title.lowercase()}|${artist?.lowercase() ?: ""}|${durationMs / 1000}"
 }
 
-// matched / missing - counted over all entries (favorites + every playlist), shown to the user after import
+// matched / missing - counted over all entries (favorites, every playlist, lyrics, offsets), shown to the user after import
 data class RestoreResult(val matched: Int, val missing: Int, val playlists: Int)
 
 // Merge, not replace: nothing existing is deleted. Favorites already present are skipped by IGNORE.
 // A playlist with the same name is extended instead of duplicated, so importing twice changes nothing,
-// and a re-import repairs links broken by a renamed file (the track with its new id is appended)
+// and a re-import repairs links broken by a renamed file (the track with its new id is appended).
+// Lyrics and offsets already set on this device win over the file, so an old backup can't undo fresh edits
 suspend fun restoreBackup(
     backup: BackupFile,
     favoriteDao: FavoriteDao,
     playlistDao: PlaylistDao,
+    lyricsDao: UserLyricsDao,
+    offsetDao: LyricsOffsetDao,
     library: List<Track>
 ): RestoreResult {
     val matcher = TrackMatcher(library)
@@ -142,6 +173,30 @@ suspend fun restoreBackup(
             val inserted = playlistDao.insertTrack(PlaylistTrackEntity(playlistId = id, trackId = track.id, position = position))
             if (inserted != -1L) position++
         }
+    }
+
+    for (entry in backup.lyrics) {
+        val track = matcher.find(entry.track)
+        if (track == null) {
+            missing++
+            continue
+        }
+        matched++
+        val inserted = lyricsDao.insertIfAbsent(UserLyricsEntity(trackId = track.id, plain = entry.plain, synced = entry.synced))
+        // Now may hold LRCLIB lyrics for this track in the cache; drop them so the restored ones show without a restart.
+        // Runs on the main thread like every LyricsCache call: restoreBackup is launched from the UI scope
+        if (inserted != -1L) LyricsCache.remove(track.id)
+    }
+
+    // Offsets need no cache work: Now observes them through a Flow
+    for (entry in backup.offsets) {
+        val track = matcher.find(entry.track)
+        if (track == null) {
+            missing++
+            continue
+        }
+        matched++
+        offsetDao.insertIfAbsent(LyricsOffsetEntity(trackId = track.id, offsetMs = entry.offsetMs))
     }
     return RestoreResult(matched = matched, missing = missing, playlists = backup.playlists.size)
 }
