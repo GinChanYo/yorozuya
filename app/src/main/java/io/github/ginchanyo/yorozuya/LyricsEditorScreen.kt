@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +29,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,8 +66,6 @@ fun LyricsEditorScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onClose)
-
     // rememberSaveable differs from "remember" because it survives screen rotation and recreation in Activity
     var text by rememberSaveable { mutableStateOf(initialText) }
     val lines = remember(text) { textToEditorLines(text) }
@@ -78,12 +78,24 @@ fun LyricsEditorScreen(
     // The next awaited line
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
     var adjustIndex: Int? by rememberSaveable { mutableStateOf(null) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     // Search, paste, open file and clear all swap the whole text: old line indexes would point at other lines
     val replaceText: (String) -> Unit = { new ->
         text = new
         activeIndex = 0
         adjustIndex = null
     }
+    // ✕ and back ask before dropping edits; unchanged text closes right away
+    val requestClose: () -> Unit = {
+        if (text != initialText) {
+            showDiscardDialog = true
+        } else {
+            onClose()
+        }
+    }
+
+    BackHandler(onBack = requestClose)
+
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -146,7 +158,7 @@ fun LyricsEditorScreen(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClose) {
+            IconButton(requestClose) {
                 Icon(painterResource(R.drawable.ic_close), contentDescription = "Close")
             }
             SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
@@ -273,6 +285,27 @@ fun LyricsEditorScreen(
                 showSearch = false
             },
             onDismiss = { showSearch = false }
+        )
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Discard changes?") },
+            text = { Text("Your edits to the lyrics will be lost.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onClose()
+                }) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep editing")
+                }
+            }
         )
     }
 }
