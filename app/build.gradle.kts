@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.ginchanyo.yorozuya"
         minSdk = 33
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.3.0"
+        versionCode = 3
+        versionName = "0.4.0-dev"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
