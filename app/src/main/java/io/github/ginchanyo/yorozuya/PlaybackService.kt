@@ -169,29 +169,38 @@ class PlaybackService : MediaSessionService() {
     // Cancelled in onDestroy, so nothing wakes up later and touches the released player
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    // An item restored from ids has no title: take it from the library. An item that already has one
-    // (a queue started from the app) or whose file is gone stays as it is
+    // Queue item -> the same item with up-to-date metadata (file tags + user corrections).
+    // Unchanged items are returned as the same object: MediaItem compares by content, and the app builds its
+    // queue with the same toMediaItem(), so "filled != items" stays false when nothing changed.
+    // A track missing from the library (file gone, or added after the service started) stays as it is
     private fun withMetadata(item: MediaItem, byId: Map<String, Track>): MediaItem {
-        if (item.mediaMetadata.title != null) return item
-        return byId[item.mediaId]?.toMediaItem() ?: item
+        // "?: return" - return is an expression in Kotlin, so it can be the right side of the Elvis operator
+        val fresh = byId[item.mediaId]?.toMediaItem() ?: return item
+        return if (fresh == item) item else fresh
     }
 
-    // A queue restored from ids has no titles, so untagged files show an empty notification.
-    // Fill them from MediaStore in the background. Same uri = ExoPlayer updates the items in place,
-    // playback isn't interrupted
-    private fun fillRestoredMetadata() {
-        if (player.mediaItemCount == 0) return
+    // Keeps the queue's metadata in sync with the library + user tag corrections (track_overrides):
+    // the first emission fills titles into a queue restored from ids, every later one applies an Edit tags change.
+    // Same uri -> ExoPlayer updates the items in place, playback continues.
+    // Runs for the whole life of the service; serviceScope.cancel() in onDestroy stops the collect loop.
+    // Known limit: the library is loaded once, at service start
+    private fun syncMetadata() {
         serviceScope.launch {
-            // associateBy - list -> map by key (LINQ ToDictionary); key is a String like mediaId
-            val byId = loadTracks(this@PlaybackService).associateBy { it.id.toString() }
-            // Read the queue only now: the user may have started a new one while the library was loading
-            val items = readItems(player)
-            val filled = items.map { withMetadata(it, byId) }
-            // One call = one queue update for the UI and the notification, not one per item.
-            // MediaItem compares by content: nothing to fill -> no update at all
-            if (filled != items) player.replaceMediaItems(0, items.size, filled)
-            // The order before shuffle too, or turning shuffle off would bring the untitled items back
-            originalOrder = originalOrder.map { withMetadata(it, byId) }
+            // Heavy MediaStore query - once; each emission below only merges in memory
+            val library = loadTracks(this@PlaybackService)
+            // collect - suspend loop over the Flow's values (C# "await foreach"); never ends by itself
+            YorozuyaDatabase.get(this@PlaybackService).trackOverrideDao().observeAll().collect { overrides ->
+                // associateBy - list -> map by key (LINQ ToDictionary); key is a String like mediaId
+                val byId = library.withOverrides(overrides).associateBy { it.id.toString() }
+                // Read the queue only now: it may have changed since the last emission
+                val items = readItems(player)
+                val filled = items.map { withMetadata(it, byId) }
+                // One call = one queue update for the UI and the notification, not one per item.
+                // Nothing changed -> no update at all
+                if (filled != items) player.replaceMediaItems(0, items.size, filled)
+                // The order before shuffle too, or turning shuffle off would bring the old titles back
+                originalOrder = originalOrder.map { withMetadata(it, byId) }
+            }
         }
     }
 
@@ -286,8 +295,8 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
-        // After restoreState and the listener: only fills titles into the restored queue
-        fillRestoredMetadata()
+        // After restoreState and the listener: fills the restored queue, then follows tag corrections
+        syncMetadata()
     }
 
     // inner class - nested class that holds reference to outer PlaybackService, so it can use stopCommand and stopSelf()

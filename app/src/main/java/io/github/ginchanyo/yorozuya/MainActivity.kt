@@ -130,14 +130,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
     // Library with the corrections applied. Everything below reads this, so lists, Now, LRCLIB and new queues
     // get the corrected tags for free. No corrections -> the same list object, nothing downstream recomputes
-    val allTracks = remember(rawTracks, overrides) {
-        if (overrides.isEmpty()) {
-            rawTracks
-        } else {
-            val byId = overrides.associateBy { it.trackId }
-            rawTracks.map { it.withOverride(byId[it.id]) }
-        }
-    }
+    val allTracks = remember(rawTracks, overrides) { rawTracks.withOverrides(overrides) }
 
     // Set once loadTracks has finished: an empty allTracks alone can't tell "still loading" from "no music"
     var libraryLoaded by remember { mutableStateOf(false) }

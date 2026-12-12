@@ -45,3 +45,11 @@ fun Track.withOverride(o: TrackOverrideEntity?): Track =
         artist = o.artist ?: artist,
         album = o.album ?: album
     )
+
+// The whole library with user corrections applied; used by AppScaffold (allTracks) and PlaybackService (queue metadata).
+// No corrections -> the same list object, so nothing that depends on it recomputes
+fun List<Track>.withOverrides(overrides: List<TrackOverrideEntity>): List<Track> {
+    if (overrides.isEmpty()) return this
+    val byId = overrides.associateBy { it.trackId }
+    return map { it.withOverride(byId[it.id]) }
+}
