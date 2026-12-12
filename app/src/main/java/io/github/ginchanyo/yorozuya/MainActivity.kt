@@ -388,7 +388,16 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 }
 
                 val backup = backupJson.decodeFromString<BackupFile>(text)
-                val result = restoreBackup(backup, favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, allTracks)
+                // rawTracks - file tags, not corrected ones: refs are matched by the tags that are the same on every device
+                val result = restoreBackup(
+                    backup,
+                    favoriteDao,
+                    playlistDao,
+                    userLyricsDao,
+                    lyricsOffsetDao,
+                    trackOverrideDao,
+                    rawTracks
+                )
 
                 showMessage("Restored ${result.playlists} playlists, ${result.matched} tracks, ${result.missing} not found")
             } catch (e: CancellationException) {
@@ -406,7 +415,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val text = backupJson.encodeToString(buildBackup(favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, tracksById))
+                // rawTracksById - refs carry the file tags, not corrected ones (see buildBackup)
+                val backupFile = buildBackup(
+                    favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, trackOverrideDao, rawTracksById
+                )
+                val text = backupJson.encodeToString(backupFile)
                 // Writing a file is blocking disk work - move it off the main (UI) thread
                 withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")

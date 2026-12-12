@@ -109,13 +109,13 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
 fun BackupSettings(onImport: () -> Unit, onExport: () -> Unit) {
     ListItem(
         headlineContent = { Text("Import backup") },
-        supportingContent = { Text("Restore favorites and playlists from a file") },
+        supportingContent = { Text("Restore favorites, playlists, lyrics and tag edits from a file") },
         leadingContent = { Icon(painterResource(R.drawable.ic_backup_restore), contentDescription = null) },
         modifier = Modifier.clickable(onClick = onImport)
     )
     ListItem(
         headlineContent = { Text("Export backup") },
-        supportingContent = { Text("Save favorites and playlists to a file") },
+        supportingContent = { Text("Save favorites, playlists, lyrics and tag edits to a file") },
         leadingContent = { Icon(painterResource(R.drawable.ic_backup), contentDescription = null) },
         modifier = Modifier.clickable(onClick = onExport)
     )

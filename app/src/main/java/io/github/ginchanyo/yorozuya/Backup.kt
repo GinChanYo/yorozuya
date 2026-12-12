@@ -15,7 +15,8 @@ data class BackupFile(
     val favorites: List<BackupTrackRef> = emptyList(),
     val playlists: List<BackupPlaylist> = emptyList(),
     val lyrics: List<BackupLyrics> = emptyList(),
-    val offsets: List<BackupOffset> = emptyList()
+    val offsets: List<BackupOffset> = emptyList(),
+    val overrides: List<BackupOverride> = emptyList()
 )
 
 // How a track is identified across devices: MediaStore id is useless on another phone,
@@ -51,6 +52,16 @@ data class BackupOffset(
     val offsetMs: Long
 )
 
+// Tag corrections of a track (Edit tags); null field = the file's own tag, like in TrackOverrideEntity.
+// Defaults let a file without some field still be read
+@Serializable
+data class BackupOverride(
+    val track: BackupTrackRef,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null
+)
+
 // Extension function: called like a method of Track - track.toRef().
 // Expression body (= ...) instead of { return ... } - for a function that is a single expression
 fun Track.toRef() = BackupTrackRef(
@@ -61,8 +72,9 @@ fun Track.toRef() = BackupTrackRef(
     durationMs = duration
 )
 
-// Collects favorites and playlists from the database into one BackupFile.
-// tracksById - the library loaded from MediaStore (AppScaffold already has it): turns stored ids into file info.
+// Collects favorites, playlists, user lyrics, offsets and tag corrections from the database into one BackupFile.
+// tracksById - the library with the file's own tags (rawTracksById in AppScaffold): turns stored ids into file info.
+// Not the corrected tags: refs are matched by tags on another device, where the corrections don't exist yet.
 // Ids missing from the library (file deleted or moved) are skipped - there's nothing to identify them by.
 // suspend - DAO calls are suspend, so this runs inside a coroutine (e.g. scope.launch on a button click)
 suspend fun buildBackup(
@@ -70,6 +82,7 @@ suspend fun buildBackup(
     playlistDao: PlaylistDao,
     lyricsDao: UserLyricsDao,
     offsetDao: LyricsOffsetDao,
+    overrideDao: TrackOverrideDao,
     tracksById: Map<Long, Track>
 ): BackupFile {
     // getAll() is already sorted by position, so list order = favorites order; positions themselves aren't saved
@@ -88,7 +101,10 @@ suspend fun buildBackup(
     val offsets = offsetDao.getAll().mapNotNull { entity ->
         tracksById[entity.trackId]?.let { BackupOffset(it.toRef(), entity.offsetMs) }
     }
-    return BackupFile(favorites = favorites, playlists = playlists, lyrics = lyrics, offsets = offsets)
+    val overrides = overrideDao.getAll().mapNotNull { entity ->
+        tracksById[entity.trackId]?.let { BackupOverride(it.toRef(), entity.title, entity.artist, entity.album) }
+    }
+    return BackupFile(favorites = favorites, playlists = playlists, lyrics = lyrics, offsets = offsets, overrides = overrides)
 }
 
 val backupJson = Json {
@@ -125,13 +141,15 @@ data class RestoreResult(val matched: Int, val missing: Int, val playlists: Int)
 // Merge, not replace: nothing existing is deleted. Favorites already present are skipped by IGNORE.
 // A playlist with the same name is extended instead of duplicated, so importing twice changes nothing,
 // and a re-import repairs links broken by a renamed file (the track with its new id is appended).
-// Lyrics and offsets already set on this device win over the file, so an old backup can't undo fresh edits
+// Lyrics, offsets and tag overrides already set on this device win over the file, so an old backup
+// can't undo fresh edits
 suspend fun restoreBackup(
     backup: BackupFile,
     favoriteDao: FavoriteDao,
     playlistDao: PlaylistDao,
     lyricsDao: UserLyricsDao,
     offsetDao: LyricsOffsetDao,
+    overrideDao: TrackOverrideDao,
     library: List<Track>
 ): RestoreResult {
     val matcher = TrackMatcher(library)
@@ -198,5 +216,26 @@ suspend fun restoreBackup(
         matched++
         offsetDao.insertIfAbsent(LyricsOffsetEntity(trackId = track.id, offsetMs = entry.offsetMs))
     }
+
+    for (entry in backup.overrides) {
+        val track = matcher.find(entry.track)
+        if (track == null) {
+            missing++
+            continue
+        }
+        matched++
+        val inserted = overrideDao.insertIfAbsent(
+            TrackOverrideEntity(
+                trackId = track.id,
+                title = entry.title,
+                artist = entry.artist,
+                album = entry.album
+            )
+        )
+        // Tags really changed: drop lyrics cached under the old ones, so Now searches LRCLIB again.
+        // Lists, Now and the notification pick up the new row through the overrides Flow
+        if (inserted != -1L) LyricsCache.remove(track.id)
+    }
+
     return RestoreResult(matched = matched, missing = missing, playlists = backup.playlists.size)
 }
