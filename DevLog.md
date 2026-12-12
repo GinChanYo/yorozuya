@@ -1709,3 +1709,54 @@ This resolves most of the "Known issues" from the previous entry (all except the
 ### Known issues / next steps
 - Flat folder: audio files with the same name in different folders share one `.lrc`.
 - `.lrc` files in the folder aren't read on Now yet (sidecar `.lrc`, 0.5).
+
+## 2026-12-13 — Override table ("Edit tags"), LRCLIB fallback search, tags from a search result
+
+### Added: table `track_overrides` (DB 5 → 6)
+- `TrackOverrideEntity(trackId PK, title?, artist?, album?)`: user tag corrections; the audio file is never changed. `null` field = the file's own tag. One row per track, AutoMigration 5 → 6 (`6.json` schema committed).
+- `TrackOverrideDao`: `observeAll(): Flow<List<…>>` (not `suspend`: Room emits a new list on every change), `get(trackId)`, `set` (`@Upsert`), `remove`, `getAll()` + `insertIfAbsent(): Long` for the backup.
+
+### Added: corrections applied in one place
+- `Track.withOverride(o)` (expression body: `if (o == null) this else copy(title = o.title ?: title, …)`) and `List<Track>.withOverrides(overrides)` (no corrections → the same list object, nothing downstream recomputes).
+- `AppScaffold`: `allTracks` → `rawTracks` (exactly what MediaStore gives); `overrides` collected from the `Flow`; `allTracks = remember(rawTracks, overrides) { rawTracks.withOverrides(overrides) }`. Everything that reads `allTracks` — lists, Now, LRCLIB, new queues — gets the corrected tags without changes. `rawTracksById` keeps the originals.
+- Renamed by hand in two places, not with Shift+F6: the IDE rename would have changed every reader too.
+
+### Added: "Edit tags" dialog
+- `EditTagsDialog(original, current, hasOverride, onSave, onDismiss)`: three `OutlinedTextField`s (`rememberSaveable`) prefilled with the current values, the file tag as `placeholder` (visible only in an empty field, and empty means "file tag"). Save: nothing changed → just close; otherwise `buildOverride(...)`. Reset (enabled only with a correction) → `onSave(null)`. Reset + Cancel share a `Row` in the `dismissButton` slot.
+- `buildOverride(original, title, artist, album)` + private `normalized(value, original)` in `TrackOverrideEntity.kt`: blank or equal to the file tag → `null`; all `null` → no row.
+- Entry points: `ic_edit_tag` next to the heart on Now; "Edit tags" in the long-press `TrackActionsDialog`. State `editTagsTrackId` (`rememberSaveable`, an id like `lyricsEditorTrackId`).
+- `onTagsSave(id, entity?)`: `LyricsCache.remove(id)` **before** the write (a cached `NotFound` must be gone when the new tags arrive), then `set` / `remove`.
+- `produceState` of the Now lyrics is keyed by `track.title, track.artist, track.album` too: after an edit the id stays the same, but LRCLIB has to be asked again.
+
+### Changed: notification follows the corrections (`PlaybackService`)
+- `fillRestoredMetadata()` → `syncMetadata()`: `loadTracks` once, then `trackOverrideDao.observeAll().collect { overrides -> … }`. The first emission fills a queue restored from ids, every later one applies an Edit tags change. Both the queue (`replaceMediaItems`, same uri → playback continues) and `originalOrder` (or turning shuffle off would bring the old titles back). The loop ends with `serviceScope.cancel()` in `onDestroy`.
+- `withMetadata(item, byId)` now replaces stale items, not only fills empty ones: `val fresh = byId[item.mediaId]?.toMediaItem() ?: return item`, unchanged → the same object, so `filled != items` stays `false`.
+- Known limit: the service's library is loaded at its start; songs added later keep the metadata the app gave them.
+
+### Added: LRCLIB fallback search
+- Cause of "lyrics don't load though the editor's search finds the song": `/api/get` is a strict signature match (title + artist + album + duration ±2 s), `/api/search` is fuzzy.
+- `fetchLyrics`: exact `/api/get` only when the artist is not blank; result `NotFound` (404, or blank lyrics) → `/api/search?track_name=…&artist_name=…` → `pickBestMatch(items, durationSec)?.toLyricsResult() ?: NotFound`. Network errors of the exact lookup return at once.
+- `pickBestMatch`: results with lyrics and length within `MATCH_TOLERANCE_SEC = 5.0` (wider than LRCLIB's ±2 s on purpose: more near matches; small drift is fixed with the offset), sorted `compareBy({ synced is blank }, { distance })` → synced first, then closest. The editor's search dialog dims by the same constant.
+- Refactors: `LrcLibResponse.toLyricsResult()` (shared mapping, blank = missing), private `runSearch(url)` shared by `searchLyrics` and the fallback.
+- +5 tests in `LyricsSearchTest`; the "too far" test computes its length from the constant.
+
+### Added: tags from a picked search result
+- `LyricsSearchDialog.onPick(lyrics, item)` gives the whole `LrcLibResponse` too.
+- `enum class TagField(label)`, `data class TagChange(field, old?, new)`, `tagChanges(title, artist, album, item)` in `LyricsEditorModel.kt` (strings, not `Track`: `Uri` is a stub in JVM tests): trimmed LRCLIB values, blank or equal ones skipped. +4 tests (41 in total).
+- Editor: after a pick with differing tags → "Use tags from LRCLIB?" listing only those fields (`Artist: yoasobi → YOASOBI`); Replace → `onApplyTags(title, artist, album)` → `buildOverride` + `onTagsSave` in `AppScaffold`; Keep closes. Never automatic: LRCLIB tags are often romanized or from another release. `pendingTagChanges` in plain `remember` (doesn't fit a `Bundle`).
+
+### Added: tag corrections in the backup
+- `BackupOverride(track, title?, artist?, album?)`, `BackupFile.overrides`; `BACKUP_VERSION` stays 1. Import inserts only where the device has no correction; a really inserted row drops the track's `LyricsCache` entry.
+- **Backup refs use the file tags**: export gets `rawTracksById`, import matches against `rawTracks`. `TrackMatcher` falls back to tags; on another device the corrections don't exist yet, so refs with corrected tags wouldn't be found.
+- Settings → Backup subtitles: "favorites, playlists, lyrics and tag edits".
+
+### Bugs fixed during development
+- **`WHERE trackId` on `observeAll` instead of `get`**: KSP stopped the build ("Unused parameter: trackId") — good, without that check `get` would return any row.
+- **Long-press "Edit tags" opened `currentTrack`** (the playing one) instead of the pressed `track`.
+- **`IconButton()` without `onClick`** and a missing `onEditTags` parameter on Now.
+- **`syncMetadata` kept the old `loadTracks(...).associateBy`** inside `collect`: the library was reloaded on every change and without corrections, so the notification always showed file tags.
+- **Autoimports** `onVisibilityChangedNode` in `Backup.kt` (unused).
+
+### Known issues / next steps
+- Overrides are keyed by MediaStore id like the other tables: a rescanned file with a new id loses them (a backup restore finds it again by path).
+- 0.4 continues: Coil, `cover.jpg`, MusicBrainz, "Fetch all", offline LRCLIB lyrics.

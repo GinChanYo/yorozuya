@@ -38,6 +38,8 @@ Receiving links from other apps is handled by an intent filter in the manifest. 
 
 Bad metadata is fixed by writing to Room (track ID + corrected fields) rather than writing to the file. No write permissions needed, no tag library needed, user files are untouched, and everything is reversible. Side benefit: the same table fixes LRCLIB lyric searches.
 
+*Built 2026-12-13.* Table `track_overrides`, `null` field = the file tag; a blank field or one equal to the file tag stores nothing, so there's no "erase the artist". Corrections are applied **in one place**: `rawTracks` (MediaStore) + the overrides `Flow` → `allTracks`, which everything else reads. The service subscribes to the same `Flow` and rewrites the queue's `MediaItem`s, so the notification follows without the app telling it anything. Backup refs keep the **file** tags: they are what is identical on another device, while corrections are local data.
+
 ### Album art search order
 
 1. Embedded in the file — done in 0.1 via `ContentResolver.loadThumbnail(uri, Size, null)` instead of `MediaMetadataRetriever.embeddedPicture`: it reads the same embedded picture, but decodes it straight to the requested size (128px for a list row instead of the full cover), and needs no retriever object to open and release
@@ -148,6 +150,10 @@ Rotation recreates the Activity. The "Now" layout (full-width square artwork) do
 ### Notification metadata comes from the library
 
 `MediaItem`s carry `MediaMetadata` (title, artist, album) from MediaStore, built by `Track.toMediaItem()`. Set fields override the file's own tags, so untagged files show the same title in the notification as in the app (MediaStore falls back to the file name). A queue restored by the service has only ids, so the service loads the library in the background and replaces the items in one call; ExoPlayer keeps playing because the uri is the same.
+
+### LRCLIB: exact lookup first, fuzzy search as a fallback
+
+*Decided 2026-12-13.* `/api/get` needs title + artist + album + duration to match, so one differing album name gave `NotFound`. On `NotFound` (or without an artist) the app asks `/api/search` by title and artist and takes a result with lyrics within `MATCH_TOLERANCE_SEC` (5 s, deliberately wider than LRCLIB's 2 s), synced first, then the closest length. The editor's search dialog dims results by the same constant. A picked search result may offer its tags ("Use tags from LRCLIB?", only the differing fields), but tags are **never replaced automatically**: LRCLIB entries are often romanized or from another release.
 
 ### Lyrics folder: chosen once, export overwrites
 
@@ -269,16 +275,17 @@ Not in any list:
 
 Everything about fetching what a file lacks and remembering it.
 
-* Room override table, "Edit tags" (see "Override table instead of rewriting tags"); also improves LRCLIB matches
+* ✅ Room override table, "Edit tags" from Now and the long-press menu, notification follows, corrections in the backup (see "Override table instead of rewriting tags") (2026-12-13)
 * Coil 3 for loading and caching artwork (now every row re-reads its cover after scrolling back)
 * `cover.jpg` / `folder.jpg` fallback (step 2 of "Album art search order")
 * Online cover art: MusicBrainz → Cover Art Archive (step 3 of "Album art search order")
 * "Fetch all" button on the "Now" tab: artwork and lyrics for the current track in one tap (IDEAS #15)
 * Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16)
-* Revisit `NotFound` caching together with the override table
+* ✅ Revisit `NotFound` caching together with the override table: a tag edit drops the track's cache entry and re-fetches (2026-12-13)
 
 ### Done beyond the plan
 
+* ✅ LRCLIB fallback search when the exact lookup finds nothing; tags from a picked search result on confirmation (see "LRCLIB: exact lookup first, fuzzy search as a fallback") (2026-12-13)
 * ✅ Lyrics folder chosen once in Settings: `.lrc` export overwrites `song.lrc` instead of creating `song (1).lrc` (see "Lyrics folder: chosen once, export overwrites") (2026-12-12)
 
 ## Version 0.5 — lyrics: language and look
