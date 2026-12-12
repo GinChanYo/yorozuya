@@ -70,5 +70,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.androidx.palette)
+    implementation(libs.androidx.documentfile)
     ksp(libs.androidx.room3.compiler)
 }

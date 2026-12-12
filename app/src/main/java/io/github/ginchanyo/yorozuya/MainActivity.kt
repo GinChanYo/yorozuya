@@ -1,7 +1,9 @@
 package io.github.ginchanyo.yorozuya
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
 import io.github.ginchanyo.yorozuya.ui.theme.YorozuyaTheme
 import io.github.ginchanyo.yorozuya.ui.theme.rememberThemeSettings
@@ -293,6 +296,40 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         listState.centerOn(index, animate = currentTab == Tab.QUEUE)
     }
 
+    // Lyrics folder for .lrc export. The picker grants access only until the app process dies;
+    // takePersistableUriPermission keeps it across restarts (the system stores the grant, we store the Uri)
+    val lyricsFolder = rememberLyricsFolderSettings()
+    // "or" - bitwise OR on Int (Kotlin has no | operator), combines both flags
+    val folderFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    // Releasing a grant we no longer hold (folder deleted, access revoked in system settings)
+    // throws SecurityException; nothing to release then, so the error is ignored
+    val releaseFolder: (Uri) -> Unit = { folder ->
+        runCatching { context.contentResolver.releasePersistableUriPermission(folder, folderFlags) }
+    }
+
+    // OpenDocumentTree - system folder picker; returns a tree Uri, or null if cancelled.
+    // Old grant released first: an app can hold only a limited number of persisted grants
+    val folderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        lyricsFolder.uri?.let(releaseFolder)
+        context.contentResolver.takePersistableUriPermission(uri, folderFlags)
+        lyricsFolder.update(uri)
+    }
+
+    val clearLyricsFolder: () -> Unit = {
+        lyricsFolder.uri?.let(releaseFolder)
+        lyricsFolder.update(null)
+    }
+
+    // Display name of the folder; recomputed only when the Uri changes (key of remember).
+    // null = not set; a set folder whose name can't be read is shown as unavailable (still clearable)
+    val lyricsFolderName = remember(lyricsFolder.uri) {
+        lyricsFolder.uri?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
+    }
+
     // OpenDocument - system file picker; no storage permission needed, the user picks the file.
     // The lambda gets the chosen file's Uri, or null if the dialog was cancelled
     val importLauncher = rememberLauncherForActivityResult(
@@ -473,7 +510,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 onImport = { importLauncher.launch(arrayOf("application/json")) },
                 onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.json") },
                 themeSettings = themeSettings,
-                stats = libraryStats
+                stats = libraryStats,
+                lyricsFolderName = lyricsFolderName,
+                // null - no initial location, the picker opens wherever it wants
+                onPickLyricsFolder = { folderLauncher.launch(null) },
+                onClearLyricsFolder = clearLyricsFolder
             )
             else when (currentTab) {
                 Tab.QUEUE -> QueueScreen(

@@ -49,6 +49,9 @@ fun SettingsScreen(
     onExport: () -> Unit,
     themeSettings: ThemeSettings,
     stats: LibraryStats,
+    lyricsFolderName: String?,
+    onPickLyricsFolder: () -> Unit,
+    onClearLyricsFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -69,6 +72,13 @@ fun SettingsScreen(
         }
         // Trailing lambda: the last parameter (content) is written outside the parentheses
         SettingsSection("Appearance") { AppearanceSettings(themeSettings) }
+        SettingsSection("Lyrics") {
+            LyricsSettings(
+                lyricsFolderName = lyricsFolderName,
+                onPickFolder = onPickLyricsFolder,
+                onClearFolder = onClearLyricsFolder
+            )
+        }
         SettingsSection("Backup") { BackupSettings(onImport, onExport) }
         SettingsSection("Library") { LibrarySettings(stats) }
         SettingsSection("About") { AboutSettings() }
@@ -186,5 +196,37 @@ fun LibrarySettings(stats: LibraryStats) {
     ListItem(
         headlineContent = { Text("Favorites") },
         trailingContent = { Text("${stats.favorites}") }
+    )
+}
+
+// Content of the "Lyrics" section: the folder for exported .lrc files.
+// Tap the row - pick a folder (system picker, launched in AppScaffold); the clear button appears only when one is set.
+// IconButton consumes its own tap, so clearing doesn't also trigger the row's clickable
+@Composable
+fun LyricsSettings(
+    lyricsFolderName: String?,
+    onPickFolder: () -> Unit,
+    onClearFolder: () -> Unit
+) {
+    ListItem(
+        headlineContent = { Text("Lyrics folder") },
+        supportingContent = { Text(lyricsFolderName ?: "Not set") },
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder_open),
+                contentDescription = null
+            )
+        },
+        trailingContent = {
+            if (lyricsFolderName != null) {
+                IconButton(onClick = onClearFolder) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_clear_all),
+                        contentDescription = "Clear lyrics folder"
+                    )
+                }
+            }
+        },
+        modifier = Modifier.clickable(onClick = onPickFolder)
     )
 }
