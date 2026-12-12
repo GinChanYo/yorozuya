@@ -157,8 +157,9 @@ private fun SearchResultRow(
     val plain = item.plainLyrics?.takeIf { it.isNotBlank() }
     val lyrics = synced ?: plain
     val durationMs = (item.duration * 1000).toLong()
-    // More than 2 s off is almost surely another version (TV size, live, remaster), so its times won't fit
-    val mismatch = abs(durationMs - trackDurationMs) > 2000
+    // Same rule as the automatic fallback (pickBestMatch): further off is likely another version
+    // (TV size, live, remaster), so its times won't fit
+    val mismatch = abs(item.duration - trackDurationMs / 1000.0) > MATCH_TOLERANCE_SEC
     val badge = when {
         synced != null -> "Synced"
         plain != null -> "Plain"

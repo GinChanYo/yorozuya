@@ -59,4 +59,53 @@ class LyricsSearchTest {
         assertEquals(1, result.size)
         assertEquals(3L, result[0].id)
     }
+
+    // pickBestMatch: fallback when the exact /api/get lookup finds nothing. Track length is 200 s in all cases
+
+    @Test
+    fun `result too far from the track length is rejected`() {
+        // Just outside the tolerance, so the test keeps working if the constant changes
+        val items = listOf(
+            LrcLibResponse(id = 1, duration = 200.0 + MATCH_TOLERANCE_SEC + 0.5, syncedLyrics = "[00:01.00] a")
+        )
+
+        assertNull(pickBestMatch(items, 200.0))
+    }
+
+    @Test
+    fun `synced wins over a closer plain result`() {
+        val items = listOf(
+            LrcLibResponse(id = 1, duration = 200.0, plainLyrics = "a"),
+            LrcLibResponse(id = 2, duration = 201.5, syncedLyrics = "[00:01.00] a")
+        )
+
+        assertEquals(2L, pickBestMatch(items, 200.0)?.id)
+    }
+
+    @Test
+    fun `among synced results the closest length wins`() {
+        val items = listOf(
+            LrcLibResponse(id = 1, duration = 201.8, syncedLyrics = "[00:01.00] a"),
+            LrcLibResponse(id = 2, duration = 199.6, syncedLyrics = "[00:01.00] a")
+        )
+
+        assertEquals(2L, pickBestMatch(items, 200.0)?.id)
+    }
+
+    @Test
+    fun `results with blank lyrics are skipped`() {
+        val items = listOf(
+            LrcLibResponse(id = 1, duration = 200.0, plainLyrics = "", syncedLyrics = "  "),
+            LrcLibResponse(id = 2, duration = 201.0, plainLyrics = "a")
+        )
+
+        assertEquals(2L, pickBestMatch(items, 200.0)?.id)
+    }
+
+    @Test
+    fun `nothing with lyrics means no match`() {
+        val items = listOf(LrcLibResponse(id = 1, duration = 200.0, instrumental = true))
+
+        assertNull(pickBestMatch(items, 200.0))
+    }
 }
