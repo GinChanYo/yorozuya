@@ -21,6 +21,7 @@ fun TrackActionsDialog(
     playlists: List<PlaylistEntity>,
     onToggleFavorite: () -> Unit,
     onAddTo: (PlaylistEntity) -> Unit,
+    onEditTags: () -> Unit,
     onDismiss: () -> Unit,
 ){
     AlertDialog(
@@ -36,6 +37,7 @@ fun TrackActionsDialog(
                         onClick = onToggleFavorite
                     )
                 }
+                item { ActionRow(text = "Edit tags", onClick = onEditTags) }
                 if (playlists.isNotEmpty()){
                     item { HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp)) }
                 }

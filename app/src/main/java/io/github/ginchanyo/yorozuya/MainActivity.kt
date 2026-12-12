@@ -89,6 +89,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // ID of the track whose lyrics are being edited; null = editor closed.
     // An id, not Track: rememberSaveable can keep only what fits in a Bundle
     var lyricsEditorTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // ID of the track in the "Edit tags" dialog; null = dialog closed (an id for the same reason as above)
+    var editTagsTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Hoisted so it survives leaving the Now tab / opening the editor
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -119,6 +121,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     val listState = rememberLazyListState()
     // Tracks exactly as MediaStore gives them (file tags); the "Edit tags" dialog needs these originals
     var rawTracks by remember { mutableStateOf(emptyList<Track>()) }
+    // Originals by id: placeholders of the "Edit tags" fields and the "equal to the file tag" check
+    val rawTracksById = remember(rawTracks) { rawTracks.associateBy { it.id } }
 
     // User tag corrections; the Flow emits a new list on every change of the table
     val trackOverrideDao = remember { YorozuyaDatabase.get(context).trackOverrideDao() }
@@ -228,6 +232,22 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             }
             lyricsOffsetDao.remove(id)
             lyricsEditorTrackId = null
+        }
+    }
+
+    // Save of the "Edit tags" dialog: null = no corrections left (Reset or every field back to the file tag) -> row deleted.
+    // The Flow brings the new tags into allTracks by itself
+    val onTagsSave: (Long, TrackOverrideEntity?) -> Unit = { id, entity ->
+        scope.launch {
+            // Before the write: a cached NotFound must be gone by the time the new tags reach the Now screen,
+            // so its lyrics restart (keys = tags) and search LRCLIB again
+            LyricsCache.remove(id)
+            if (entity == null) {
+                trackOverrideDao.remove(id)
+            } else {
+                trackOverrideDao.set(entity)
+            }
+            editTagsTrackId = null
         }
     }
 
@@ -560,6 +580,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     offsetMs = lyricsOffset ?: 0L,
                     onOffsetChange = onLyricsOffsetChange,
                     onEditLyrics = { lyricsEditorTrackId = currentTrack?.id },
+                    onEditTags = { editTagsTrackId = currentTrack?.id },
                     showLyrics = showLyrics,
                     onToggleLyrics = { showLyrics = !showLyrics },
                     loadUserLyrics = { id -> userLyricsDao.get(id) },
@@ -646,7 +667,25 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                             showMessage(if (added) "Added to ${playlist.name}" else "Already in ${playlist.name}")
                         }
                     },
+                    onEditTags = {
+                        actionTrack = null
+                        editTagsTrackId = track.id
+                    },
                     onDismiss = { actionTrack = null }
+                )
+            }
+            // Local copy: editTagsTrackId is a delegated var, smart cast doesn't work on it.
+            // Shown only while both versions of the track exist (the library may still be loading after recreation)
+            val tagEditId = editTagsTrackId
+            val originalTrack = tagEditId?.let { rawTracksById[it] }
+            val currentTrackForEdit = tagEditId?.let { tracksById[it] }
+            if (tagEditId != null && originalTrack != null && currentTrackForEdit != null) {
+                EditTagsDialog(
+                    original = originalTrack,
+                    current = currentTrackForEdit,
+                    hasOverride = overrides.any { it.trackId == tagEditId },
+                    onSave = { entity -> onTagsSave(tagEditId, entity) },
+                    onDismiss = { editTagsTrackId = null }
                 )
             }
         }

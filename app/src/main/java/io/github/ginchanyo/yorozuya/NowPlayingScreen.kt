@@ -66,6 +66,7 @@ fun NowPlayingScreen(
     offsetMs: Long,
     onOffsetChange: (Long) -> Unit,
     onEditLyrics: () -> Unit,
+    onEditTags: () -> Unit,
     loadUserLyrics: suspend (Long) -> UserLyricsEntity?,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
@@ -102,7 +103,9 @@ fun NowPlayingScreen(
     // initialValue from the cache: coming back to the tab shows cached lyrics on the first frame, no "Loading" flash
     val lyrics by produceState<LyricsResult>(
         initialValue = LyricsCache.get(track.id) ?: LyricsResult.Loading,
-        track.id
+        // Tags are keys too: after "Edit tags" the id stays the same, but LRCLIB must be searched with the new tags
+        // (the cache entry is already dropped by the save)
+        track.id, track.title, track.artist, track.album
     ) {
         val cached = LyricsCache.get(track.id)
 
@@ -286,6 +289,12 @@ fun NowPlayingScreen(
                             if (isFavorite) R.drawable.ic_favorite else R.drawable.ic_favorite_border
                         ),
                         contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites"
+                    )
+                }
+                IconButton(onClick = onEditTags) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_edit_tag),
+                        contentDescription = "Edit tags"
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
