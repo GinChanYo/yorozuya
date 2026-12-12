@@ -117,7 +117,24 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // Keeps scroll position (and last visible items) of the Queue list. Lives here, not in QueueScreen,
     // so it survives tab switches: the list reopens where it was and auto-scroll doesn't fire again
     val listState = rememberLazyListState()
-    var allTracks by remember { mutableStateOf(emptyList<Track>()) }
+    // Tracks exactly as MediaStore gives them (file tags); the "Edit tags" dialog needs these originals
+    var rawTracks by remember { mutableStateOf(emptyList<Track>()) }
+
+    // User tag corrections; the Flow emits a new list on every change of the table
+    val trackOverrideDao = remember { YorozuyaDatabase.get(context).trackOverrideDao() }
+    val overrides by remember { trackOverrideDao.observeAll() }.collectAsState(initial = emptyList())
+
+    // Library with the corrections applied. Everything below reads this, so lists, Now, LRCLIB and new queues
+    // get the corrected tags for free. No corrections -> the same list object, nothing downstream recomputes
+    val allTracks = remember(rawTracks, overrides) {
+        if (overrides.isEmpty()) {
+            rawTracks
+        } else {
+            val byId = overrides.associateBy { it.trackId }
+            rawTracks.map { it.withOverride(byId[it.id]) }
+        }
+    }
+
     // Set once loadTracks has finished: an empty allTracks alone can't tell "still loading" from "no music"
     var libraryLoaded by remember { mutableStateOf(false) }
     // mutableStateOf makes value observable. Assigning new - Compose notices it and redraws those places where it's read.
@@ -147,7 +164,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     }
     LaunchedEffect(hasPermission) {
         if (hasPermission) {
-            allTracks = loadTracks(context)
+            rawTracks = loadTracks(context)
             libraryLoaded = true
         }
     }

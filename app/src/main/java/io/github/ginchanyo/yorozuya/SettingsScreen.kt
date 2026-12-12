@@ -221,7 +221,7 @@ fun LyricsSettings(
             if (lyricsFolderName != null) {
                 IconButton(onClick = onClearFolder) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_clear_all),
+                        painter = painterResource(R.drawable.ic_clear),
                         contentDescription = "Clear lyrics folder"
                     )
                 }

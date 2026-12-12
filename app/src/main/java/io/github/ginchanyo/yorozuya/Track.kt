@@ -35,3 +35,13 @@ fun Track.toMediaItem(): MediaItem {
         .setMediaMetadata(metadata)
         .build()
 }
+
+// User tag correction ("Edit tags") applied on top of the file's tags.
+// null override or null field = keep the file's tag. Expression body: the function is one "if" expression
+fun Track.withOverride(o: TrackOverrideEntity?): Track =
+    if (o == null) this
+    else copy(
+        title = o.title ?: title,
+        artist = o.artist ?: artist,
+        album = o.album ?: album
+    )
