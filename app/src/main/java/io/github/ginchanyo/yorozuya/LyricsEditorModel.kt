@@ -78,3 +78,32 @@ fun buildLrcFile(
         (headers + body).joinToString("\n")
     }
 }
+
+// The three tags that can be corrected; label is the text shown in the dialog
+enum class TagField(val label: String) { TITLE("Title"), ARTIST("Artist"), ALBUM("Album") }
+
+// One tag that differs between the track and a picked LRCLIB result; old = null when the track has no such tag
+data class TagChange(val field: TagField, val old: String?, val new: String)
+
+// Diffs current track tags against an LRCLIB search hit; blank or identical LRCLIB fields are skipped.
+// Separate strings avoid android.net.Uri dependencies in unit tests
+fun tagChanges(
+    title: String,
+    artist: String?,
+    album: String?,
+    item: LrcLibResponse
+): List<TagChange> {
+    // Local function: visible only inside tagChanges
+    fun diff(field: TagField, old: String?, rawNew: String?): TagChange? {
+        val trimmed = rawNew?.trim()
+        if (trimmed.isNullOrEmpty() || trimmed == old) return null
+        return TagChange(field = field, old = old, new = trimmed)
+    }
+
+    // listOfNotNull - builds a list and drops the nulls (fields that don't differ)
+    return listOfNotNull(
+        diff(TagField.TITLE, title, item.trackName),
+        diff(TagField.ARTIST, artist, item.artistName),
+        diff(TagField.ALBUM, album, item.albumName)
+    )
+}

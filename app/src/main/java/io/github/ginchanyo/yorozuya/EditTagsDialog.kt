@@ -71,26 +71,14 @@ fun EditTagsDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val normTitle = normalized(title, original.title)
-                    val normArtist = normalized(artist, original.artist)
-                    val normAlbum = normalized(album, original.album)
+                    val override = buildOverride(original, title, artist, album)
                     // Nothing changed compared to what is shown -> just close: no write, no lyrics re-fetch
-                    val unchanged = (normTitle ?: original.title) == current.title &&
-                        (normArtist ?: original.artist) == current.artist &&
-                        (normAlbum ?: original.album) == current.album
+                    val unchanged = (override?.title ?: original.title) == current.title &&
+                            (override?.artist ?: original.artist) == current.artist &&
+                            (override?.album ?: original.album) == current.album
                     if (unchanged) {
                         onDismiss()
                         return@TextButton
-                    }
-                    val override = if (normTitle == null && normArtist == null && normAlbum == null) {
-                        null
-                    } else {
-                        TrackOverrideEntity(
-                            trackId = original.id,
-                            title = normTitle,
-                            artist = normArtist,
-                            album = normAlbum
-                        )
                     }
                     onSave(override)
                 }
@@ -114,10 +102,4 @@ fun EditTagsDialog(
             }
         }
     )
-}
-
-// Field text -> stored value: blank or equal to the file tag means "no correction" (null)
-private fun normalized(value: String, original: String?): String? {
-    val trimmed = value.trim()
-    return trimmed.takeIf { it.isNotEmpty() && it != original }
 }

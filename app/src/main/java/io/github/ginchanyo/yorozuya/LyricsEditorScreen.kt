@@ -66,6 +66,7 @@ fun LyricsEditorScreen(
     showMessage: (String) -> Unit,
     lyricsFolderUri: Uri?,
     onSave: (String) -> Unit,
+    onApplyTags: (title: String, artist: String, album: String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -73,6 +74,9 @@ fun LyricsEditorScreen(
     var text by rememberSaveable { mutableStateOf(initialText) }
     val lines = remember(text) { textToEditorLines(text) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Tags of a picked search result that differ from the track's; empty = "Use tags from LRCLIB?" closed.
+    // Plain remember: a list of data classes doesn't fit in a Bundle, after recreation the offer is just gone
+    var pendingTagChanges by remember { mutableStateOf<List<TagChange>>(emptyList()) }
     // Editing session: started from the editor's own play button. Stamping and seeking work only while
     // the edited track is the one playing (the notification's "next" can still switch tracks)
     var started by rememberSaveable { mutableStateOf(false) }
@@ -365,9 +369,11 @@ fun LyricsEditorScreen(
         LyricsSearchDialog(
             initialQuery = listOfNotNull(track.title, track.artist).joinToString(" "),
             trackDurationMs = track.duration,
-            onPick = { picked ->
+            onPick = { picked, item ->
                 replaceText(picked)
                 showSearch = false
+                // Offer the result's tags only when they differ; tags are never replaced silently
+                pendingTagChanges = tagChanges(track.title, track.artist, track.album, item)
             },
             onDismiss = { showSearch = false }
         )
@@ -421,6 +427,39 @@ fun LyricsEditorScreen(
                     adjustIndex = null
                 }) {
                     Text("Stamp them")
+                }
+            }
+        )
+    }
+    // Lists only the differing fields ("Artist: yoasobi → YOASOBI"); Replace saves them as tag corrections
+    if (pendingTagChanges.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingTagChanges = emptyList() },
+            title = { Text("Use tags from LRCLIB?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    pendingTagChanges.forEach { c ->
+                        Text("${c.field.label}: ${c.old ?: "—"} → ${c.new}")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // New value for a changed field, the current one for the rest (null tag -> "", i.e. no correction)
+                    fun valueOf(field: TagField, current: String?) =
+                        pendingTagChanges.find { it.field == field }?.new ?: current ?: ""
+                    val newTitle = valueOf(TagField.TITLE, track.title)
+                    val newArtist = valueOf(TagField.ARTIST, track.artist)
+                    val newAlbum = valueOf(TagField.ALBUM, track.album)
+                    pendingTagChanges = emptyList()
+                    onApplyTags(newTitle, newArtist, newAlbum)
+                }) {
+                    Text("Replace")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTagChanges = emptyList() }) {
+                    Text("Keep")
                 }
             }
         )

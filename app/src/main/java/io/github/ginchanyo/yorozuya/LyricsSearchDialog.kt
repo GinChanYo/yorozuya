@@ -40,12 +40,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 // LRCLIB search from the lyrics editor. Searches once on open with the prefilled query, then on the
-// search icon or the keyboard's Search key. Knows nothing about the editor: the picked text goes out via onPick
+// search icon or the keyboard's Search key. Knows nothing about the editor: the picked lyrics and the whole result (its tags) go out via onPick
 @Composable
 fun LyricsSearchDialog(
     initialQuery: String,
     trackDurationMs: Long,
-    onPick: (String) -> Unit,
+    onPick: (lyrics: String, item: LrcLibResponse) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
@@ -150,7 +150,7 @@ fun LyricsSearchDialog(
 private fun SearchResultRow(
     item: LrcLibResponse,
     trackDurationMs: Long,
-    onPick: (String) -> Unit
+    onPick: (lyrics: String, item: LrcLibResponse) -> Unit
 ) {
     // LRCLIB sometimes sends "" instead of null: treat blank as missing
     val synced = item.syncedLyrics?.takeIf { it.isNotBlank() }
@@ -170,7 +170,7 @@ private fun SearchResultRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = lyrics != null) { lyrics?.let(onPick) }
+            .clickable(enabled = lyrics != null) { lyrics?.let { onPick(it, item) } }
             .alpha(if (mismatch || lyrics == null) 0.5f else 1f)
             .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)

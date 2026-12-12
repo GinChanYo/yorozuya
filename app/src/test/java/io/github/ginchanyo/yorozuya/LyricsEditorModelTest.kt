@@ -186,4 +186,39 @@ class LyricsEditorModelTest {
         assertEquals("[ti:Title]\n[00:01.00] First", result)
         assertEquals("[ti:Title]", buildLrcFile("Title", null, null, ""))
     }
+
+    // tagChanges: which tags of a picked LRCLIB result differ from the track's
+
+    @Test
+    fun `same tags give no changes`() {
+        val item = LrcLibResponse(trackName = "Idol", artistName = "YOASOBI", albumName = "Idol")
+
+        assertEquals(emptyList<TagChange>(), tagChanges("Idol", "YOASOBI", "Idol", item))
+    }
+
+    @Test
+    fun `only differing fields are listed, case counts`() {
+        val item = LrcLibResponse(trackName = "Idol", artistName = "YOASOBI", albumName = "Idol")
+
+        val result = tagChanges("Idol", "yoasobi", "Idol", item)
+
+        assertEquals(listOf(TagChange(TagField.ARTIST, "yoasobi", "YOASOBI")), result)
+    }
+
+    @Test
+    fun `missing track tag is a change, blank or missing LRCLIB field is not`() {
+        val item = LrcLibResponse(trackName = "Idol", artistName = "  ", albumName = "THE BOOK 3")
+
+        val result = tagChanges("Idol", null, null, item)
+
+        assertEquals(listOf(TagChange(TagField.ALBUM, null, "THE BOOK 3")), result)
+        assertEquals(emptyList<TagChange>(), tagChanges("Idol", null, null, LrcLibResponse(trackName = "Idol")))
+    }
+
+    @Test
+    fun `LRCLIB values are trimmed before comparing`() {
+        val item = LrcLibResponse(trackName = " Idol ", artistName = "YOASOBI ")
+
+        assertEquals(emptyList<TagChange>(), tagChanges("Idol", "YOASOBI", null, item))
+    }
 }

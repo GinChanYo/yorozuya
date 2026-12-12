@@ -531,6 +531,14 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     showMessage = showMessage,
                     onClose = { lyricsEditorTrackId = null },
                     lyricsFolderUri = lyricsFolder.uri,
+                    // "Replace" in "Use tags from LRCLIB?": same path as the Edit tags dialog
+                    // (override row, lyrics cache dropped, the Flow spreads the new tags everywhere)
+                    onApplyTags = { title, artist, album ->
+                        rawTracksById[lyricsEditorTrack.id]?.let { original ->
+                            onTagsSave(original.id, buildOverride(original, title, artist, album))
+                            showMessage("Tags updated")
+                        }
+                    },
                     onSave = onLyricsSave
                 )
             }

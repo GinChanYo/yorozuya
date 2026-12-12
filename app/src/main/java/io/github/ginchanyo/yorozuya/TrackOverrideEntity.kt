@@ -13,3 +13,33 @@ data class TrackOverrideEntity(
     val artist: String?,
     val album: String?
 )
+
+// Field values (as typed in Edit tags, or taken from LRCLIB) -> a row for track_overrides.
+// Compared against the file tags (original); null when nothing differs, so no empty row is stored.
+// Shared by EditTagsDialog and the lyrics editor's "Use tags from LRCLIB?" 
+fun buildOverride(
+    original: Track,
+    title: String,
+    artist: String,
+    album: String
+): TrackOverrideEntity? {
+    val normTitle = normalized(title, original.title)
+    val normArtist = normalized(artist, original.artist)
+    val normAlbum = normalized(album, original.album)
+    return if (normTitle == null && normArtist == null && normAlbum == null) {
+        null
+    } else {
+        TrackOverrideEntity(
+            trackId = original.id,
+            title = normTitle,
+            artist = normArtist,
+            album = normAlbum
+        )
+    }
+}
+
+// Field text -> stored value: blank or equal to the file tag means "no correction" (null)
+private fun normalized(value: String, original: String?): String? {
+    val trimmed = value.trim()
+    return trimmed.takeIf { it.isNotEmpty() && it != original }
+}
