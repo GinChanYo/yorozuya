@@ -500,6 +500,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     player = player,
                     showMessage = showMessage,
                     onClose = { lyricsEditorTrackId = null },
+                    lyricsFolderUri = lyricsFolder.uri,
                     onSave = onLyricsSave
                 )
             }

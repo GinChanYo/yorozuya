@@ -1679,3 +1679,33 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - `CreateDocument` never overwrites: a second export into the same folder gives `song (1).lrc` (tapping the existing file in the dialog doesn't work on the test phone). Fix: a lyrics folder (`OpenDocumentTree` + persistable permission), deferred.
 - The `.lrc` export opens the stream with the default `"w"` mode, which may not truncate an existing file; `"wt"` like the backup export.
 - 0.3 is complete: next is the 0.3.0 release.
+
+## 2026-12-12 — Lyrics folder: `.lrc` export overwrites instead of `song (1).lrc`
+
+### Added: `LyricsFolderSettings.kt`
+- `LyricsFolderSettings(prefs)` — same pattern as `ThemeSettings`: `uri: Uri?` is Compose state with a `private set`, `update(value)` sets it and writes prefs `lyrics` (`putString` / `remove` for `null`). `rememberLyricsFolderSettings()` creates it once in `AppScaffold`.
+- Stores only the **tree Uri** (`content://...tree/...`), not a path: SAF never gives paths. `"...".toUri()` (core-ktx) turns the saved string back into a `Uri`.
+
+### Added: picking the folder (`AppScaffold`)
+- `folderLauncher` = `ActivityResultContracts.OpenDocumentTree()`, launched with `null` (no initial location). The picker grants access only until the process dies, so the result goes through `contentResolver.takePersistableUriPermission(uri, READ or WRITE)`: the system remembers the grant across restarts, we remember the Uri.
+- A new pick releases the old grant first (an app may hold only a limited number). `releaseFolder` wraps `releasePersistableUriPermission` in `runCatching`: releasing a grant we don't hold (folder deleted, access revoked) throws `SecurityException`, and then there is nothing to release.
+- `clearLyricsFolder`: release + `update(null)`.
+- `lyricsFolderName = remember(lyricsFolder.uri) { DocumentFile.fromTreeUri(...)?.name }`; a set folder whose name can't be read shows "Folder unavailable", so it can still be cleared.
+
+### Added: Settings → "Lyrics" section
+- `LyricsSettings(lyricsFolderName, onPickFolder, onClearFolder)` between Appearance and Backup: one `ListItem` "Lyrics folder" (name / "Not set"), tap = pick; trailing `IconButton` (`ic_clear_all`) only when a folder is set. The `IconButton` consumes its own tap, so the row's `clickable` doesn't fire too.
+
+### Changed: `.lrc` export in the editor
+- `LyricsEditorScreen` takes `lyricsFolderUri: Uri?`.
+- `writeLrc(uri)` — local `suspend` function shared by both paths (`buildLrcFile` + `openOutputStream(uri, "wt")` on IO); callers handle errors and messages.
+- `exportLrc()` — local function behind the export button. No folder → `lrcExportLauncher` (`CreateDocument`) as before. Folder set → on `Dispatchers.IO`: `canWrite()`, `findFile(name) ?: createFile("application/octet-stream", name)`, `folder.name` (all are queries to the documents provider; `findFile` lists the whole folder). Returns `file to folder.name`, destructured into `val (target, folderName)`. `null` target → "Lyrics folder unavailable" + the "Save as" dialog as a fallback; otherwise `writeLrc` overwrites the file → "Saved to folder/song.lrc".
+- New dependency: `androidx.documentfile:documentfile:1.1.0` (`DocumentFile` — a `File`-like wrapper over a SAF Uri).
+
+### Bugs fixed during development
+- **`update()` wrote prefs but not `uri`**: the state didn't change, the name appeared only after a restart.
+- **`releasePersistableUriPermission` called twice instead of `take...`**: no grant was taken, and the next pick crashed on releasing a grant that didn't exist.
+- **Autoimports `android.graphics.pdf.models.ListItem` and `okhttp3.internal.http2.Settings`** in `SettingsScreen.kt`: the first clashes with material3 `ListItem`.
+
+### Known issues / next steps
+- Flat folder: audio files with the same name in different folders share one `.lrc`.
+- `.lrc` files in the folder aren't read on Now yet (sidecar `.lrc`, 0.5).

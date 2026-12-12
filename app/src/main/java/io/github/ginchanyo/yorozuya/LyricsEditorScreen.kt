@@ -1,5 +1,6 @@
 package io.github.ginchanyo.yorozuya
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,6 +64,7 @@ fun LyricsEditorScreen(
     initialText: String,
     player: PlayerState,
     showMessage: (String) -> Unit,
+    lyricsFolderUri: Uri?,
     onSave: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -138,6 +141,17 @@ fun LyricsEditorScreen(
         }
     }
 
+    // Shared by both export paths (lyrics folder and "Save as" dialog). Local function: sees track, text
+    // and context like a closure; errors are handled by the caller, which also shows the message
+    suspend fun writeLrc(uri: Uri) {
+        val lrc = buildLrcFile(track.title, track.artist, track.album, text)
+        // Writing a file is blocking disk work - move it off the main (UI) thread
+        withContext(Dispatchers.IO) {
+            val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
+            stream.use { it.write(lrc.toByteArray()) }
+        }
+    }
+
     // System "Save as" dialog for .lrc; octet-stream so the provider doesn't append .txt.
     val lrcExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -145,13 +159,43 @@ fun LyricsEditorScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val lrc = buildLrcFile(track.title, track.artist, track.album, text)
-                // Writing a file is blocking disk work - move it off the main (UI) thread
-                withContext(Dispatchers.IO) {
-                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
-                    stream.use { it.write(lrc.toByteArray()) }
-                }
+                writeLrc(uri)
                 showMessage("Lyrics exported")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Export failed: ${e.message}")
+            }
+        }
+    }
+
+    // Export button: with a lyrics folder set, writes song.lrc there directly (overwriting an older export);
+    // no folder or no access to it -> the "Save as" dialog above
+    fun exportLrc() {
+        val fileName = track.fileName.substringBeforeLast('.') + ".lrc"
+        val folder = lyricsFolderUri?.let { DocumentFile.fromTreeUri(context, it) }
+        if (folder == null) {
+            lrcExportLauncher.launch(fileName)
+            return
+        }
+        scope.launch {
+            try {
+                // Document provider calls (canWrite/findFile/createFile/name) are queries to another process
+                // and can block, so all of them run on IO. "to" builds a Pair (like a C# tuple),
+                // destructured into two vals right away
+                val (target, folderName) = withContext(Dispatchers.IO) {
+                    val file = if (!folder.canWrite()) null
+                    else folder.findFile(fileName)
+                        ?: folder.createFile("application/octet-stream", fileName)
+                    file to folder.name
+                }
+                if (target == null) {
+                    showMessage("Lyrics folder unavailable")
+                    lrcExportLauncher.launch(fileName)
+                } else {
+                    writeLrc(target.uri)
+                    showMessage("Saved to $folderName/$fileName")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -252,7 +296,7 @@ fun LyricsEditorScreen(
                         )
                     }
                     IconButton(
-                        onClick = { lrcExportLauncher.launch(track.fileName.substringBeforeLast('.') + ".lrc") },
+                        onClick = { exportLrc() },
                         enabled = text.isNotBlank()
                     ) {
                         Icon(

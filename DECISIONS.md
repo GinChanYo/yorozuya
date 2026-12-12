@@ -149,9 +149,13 @@ Rotation recreates the Activity. The "Now" layout (full-width square artwork) do
 
 `MediaItem`s carry `MediaMetadata` (title, artist, album) from MediaStore, built by `Track.toMediaItem()`. Set fields override the file's own tags, so untagged files show the same title in the notification as in the app (MediaStore falls back to the file name). A queue restored by the service has only ids, so the service loads the library in the background and replaces the items in one call; ExoPlayer keeps playing because the uri is the same.
 
+### Lyrics folder: chosen once, export overwrites
+
+*Decided 2026-12-12.* `CreateDocument` never overwrites, so a re-export gave `song (1).lrc`. Now a folder is picked once in Settings (`OpenDocumentTree` + `takePersistableUriPermission`, the tree Uri kept in SharedPreferences — DataStore isn't in the project and one string doesn't justify it). Export finds or creates `song.lrc` there through `DocumentFile` and overwrites it without a dialog; no folder or lost access → the old "Save as" dialog. The folder can be cleared (grant released). Accepted limit: the folder is flat, same audio file names share one `.lrc`.
+
 ### Version name between releases
 
-`versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.3.0-dev"`; tags `v0.1.0` and `v0.2.0` (2026-12-06) were set at the end of 0.1 and 0.2). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
+`versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.4.0-dev"`; tags `v0.1.0`, `v0.2.0` (2026-12-06) and `v0.3.0` (2026-12-09) were set at the end of 0.1, 0.2 and 0.3). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
 
 ### A version is one theme; leftovers move on
 
@@ -235,7 +239,7 @@ Not in any list:
 * Shuffle that reorders the visible queue, original order restored on "off" and after a restart (see "Shuffle reorders the real queue")
 * Queue tab dropdown: All songs / Favorites / playlists, playing list shows the real queue, others dimmed, the playing list remembered after a restart (see "Queue tab: one list at a time")
 
-## Version 0.3 — synchronized lyrics (done, release pending)
+## Version 0.3 — synchronized lyrics — done (2026-12-09)
 
 * ✅ LRCLIB search, in-memory cache (see "Lyrics: plain OkHttp, state on the Now screen")
 * ✅ Lyrics shown instead of the cover (tap or top-row button), "Now" layout after the concept art
@@ -273,6 +277,10 @@ Everything about fetching what a file lacks and remembering it.
 * Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16)
 * Revisit `NotFound` caching together with the override table
 
+### Done beyond the plan
+
+* ✅ Lyrics folder chosen once in Settings: `.lrc` export overwrites `song.lrc` instead of creating `song (1).lrc` (see "Lyrics folder: chosen once, export overwrites") (2026-12-12)
+
 ## Version 0.5 — lyrics: language and look
 
 * Translation of lyrics, optionally saved locally (IDEAS #10)
@@ -280,7 +288,6 @@ Everything about fetching what a file lacks and remembering it.
 * Text options row in lyrics mode: alignment, font, size
 * Embed lyrics into the audio file (IDEAS #8)
 * Find a sidecar `.lrc` next to the audio file automatically
-* Lyrics folder chosen once (`OpenDocumentTree`): `.lrc` export overwrites `song.lrc` instead of creating `song (1).lrc`
 * Encodings besides UTF-8 for `.lrc` files (Shift-JIS, GBK)
 
 ## Version 0.6 — managing the music
