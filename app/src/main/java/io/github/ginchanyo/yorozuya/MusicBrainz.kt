@@ -13,6 +13,10 @@ import java.io.IOException
 // Release group = an album regardless of editions (CD, vinyl, reissues), so one result per album.
 // Limit: 1 request per second per client - search only on a button press, never per keystroke
 
+// Fetch all saves a cover without asking, so only confident matches (MusicBrainz score 0-100).
+// const - compile-time constant, like C# const
+const val AUTO_COVER_MIN_SCORE = 90
+
 // Own parser: other Json instances have domain-specific settings, here only unknown keys matter
 private val mbJson = Json { ignoreUnknownKeys = true }
 
@@ -29,6 +33,8 @@ private data class MbSearchResponse(
 private data class MbReleaseGroup(
     val id: String,
     val title: String,
+    // How well the result matches the query, 0-100
+    val score: Int = 0,
     @SerialName("primary-type")
     val primaryType: String? = null,
     @SerialName("first-release-date")
@@ -51,9 +57,10 @@ data class CoverCandidate(
     val artist: String,
     val year: String?,
     val type: String?,
+    val score: Int,
 )
 
-// Same shape as LyricsSearchResult: a list (maybe empty) or an error text for the dialog (e.g. "HTTP 503" - busy)
+// Same shape as LyricsSearchResult: a list (maybe empty) or an error text for the dialog / Fetch all message
 sealed interface CoverSearchResult {
     data class Success(val items: List<CoverCandidate>) : CoverSearchResult
     data class Error(val message: String) : CoverSearchResult
@@ -69,9 +76,15 @@ fun parseReleaseGroups(body: String): List<CoverCandidate> {
             artist = rg.artistCredit.joinToString("") { it.name + it.joinphrase },
             year = rg.firstReleaseDate?.take(4)?.takeIf { it.isNotBlank() },
             type = rg.primaryType,
+            score = rg.score,
         )
     }
 }
+
+// Candidates Fetch all tries, in MusicBrainz order: score >= AUTO_COVER_MIN_SCORE, at most 3
+// (many groups have no image, the next one may; 3 caps the downloads)
+fun pickAutoCandidates(items: List<CoverCandidate>): List<CoverCandidate> =
+    items.filter { it.score >= AUTO_COVER_MIN_SCORE }.take(3)
 
 // Inside a quoted Lucene phrase only \ and " are special. Backslash first, or the escapes added for quotes double
 private fun escapeLucenePhrase(value: String): String =

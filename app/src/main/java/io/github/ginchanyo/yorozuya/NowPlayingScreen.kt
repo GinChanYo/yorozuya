@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +72,10 @@ fun NowPlayingScreen(
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
     background: NowBackground,
+    // Fetch all: running flag (spinner), the action, and a counter bumped after it refreshed the lyrics cache
+    fetching: Boolean,
+    onFetchAll: () -> Unit,
+    lyricsReload: Int,
     modifier: Modifier = Modifier
 ) {
     // Early return from a composable: draw the empty state and skip the rest.
@@ -104,8 +109,9 @@ fun NowPlayingScreen(
     val lyrics by produceState<LyricsResult>(
         initialValue = LyricsCache.get(track.id) ?: LyricsResult.Loading,
         // Tags are keys too: after "Edit tags" the id stays the same, but LRCLIB must be searched with the new tags
-        // (the cache entry is already dropped by the save)
-        track.id, track.title, track.artist, track.album
+        // (the cache entry is already dropped by the save). lyricsReload: Fetch all put fresh lyrics into the cache,
+        // the restart reads them
+        track.id, track.title, track.artist, track.album, lyricsReload
     ) {
         val cached = LyricsCache.get(track.id)
 
@@ -206,6 +212,23 @@ fun NowPlayingScreen(
                                 contentDescription = "Increase offset"
                             )
                         }
+                    }
+                }
+                // Fetch all, in both modes. While running: a small spinner in place of the icon, button disabled
+                IconButton(
+                    onClick = onFetchAll,
+                    enabled = !fetching
+                ) {
+                    if (fetching) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            painterResource(R.drawable.ic_sync),
+                            contentDescription = "Fetch all"
+                        )
                     }
                 }
                 IconButton(

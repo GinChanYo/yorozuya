@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,6 +113,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     var editTagsTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Hoisted so it survives leaving the Now tab / opening the editor
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    // Fetch all in progress: spinner instead of the button, no second run
+    var fetching by remember { mutableStateOf(false) }
+    // Bumped by Fetch all after it put fresh lyrics into LyricsCache: a key of Now's lyrics produceState, so it re-reads.
+    // mutableIntStateOf - mutableStateOf for Int without boxing
+    var lyricsReload by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     // All playback state and controls live in PlayerState (PlayerConnection.kt); here only read fields and call methods
     val player = rememberPlayerState()
@@ -423,6 +429,71 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         lyricsFolder.uri?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
     }
 
+    // "Fetch all" on Now: fills only what the track is missing, never replaces.
+    // Cover - only without any (no custom, no embedded / cover.jpg): MusicBrainz search, first confident candidate
+    // that really has an image, saved as this track's custom cover. Lyrics - only when not Found / Instrumental:
+    // LRCLIB again (e.g. no network last time). One snackbar with the outcome
+    val onFetchAll: (Track) -> Unit = { track ->
+        scope.launch {
+            fetching = true
+            // finally - the button never stays disabled, even if something throws
+            try {
+                // Outcome pieces, joined into one message; += on a MutableList is add()
+                val parts = mutableListOf<String>()
+
+                if (track.customArtwork == null && !hasFileArtwork(context, track.uri)) {
+                    // Blank album -> the title (for singles it is the album)
+                    val query = buildReleaseGroupQuery(
+                        album = track.album?.takeIf { it.isNotBlank() } ?: track.title,
+                        artist = track.artist,
+                    )
+                    when (val r = searchCovers(query)) {
+                        is CoverSearchResult.Error -> parts += r.message
+                        is CoverSearchResult.Success -> {
+                            var saved = false
+                            for (c in pickAutoCandidates(r.items)) {
+                                try {
+                                    val name = ArtworkStorage.save(context, Uri.parse(coverArtUrl(c.mbid, 500)))
+                                    customArtworkDao.setAll(listOf(CustomArtworkEntity(track.id, name)))
+                                    parts += "Cover saved"
+                                    saved = true
+                                    break
+                                } catch (_: IOException) {
+                                    // 404 = this group has no image in Cover Art Archive (or the download failed):
+                                    // try the next candidate. "_" - the exception itself isn't needed
+                                }
+                            }
+                            if (!saved) {
+                                parts += "No cover found"
+                            }
+                        }
+                    }
+                }
+
+                // null in the cache = not loaded yet or the last try failed (Error isn't cached)
+                val cachedLyrics = LyricsCache.get(track.id)
+                if (cachedLyrics !is LyricsResult.Found && cachedLyrics !is LyricsResult.Instrumental) {
+                    LyricsCache.remove(track.id)
+                    val result = fetchLyrics(track)
+                    LyricsCache.put(track.id, result)
+                    lyricsReload++
+                    val lyricsMessage = when (result) {
+                        is LyricsResult.Found -> "Lyrics found"
+                        LyricsResult.NotFound -> "No lyrics found"
+                        is LyricsResult.Error -> result.message
+                        // Loading / Instrumental can't come out of fetchLyrics here
+                        else -> null
+                    }
+                    lyricsMessage?.let { parts += it }
+                }
+
+                showMessage(if (parts.isEmpty()) "Nothing missing" else parts.joinToString(" · "))
+            } finally {
+                fetching = false
+            }
+        }
+    }
+
     // OpenDocument - system file picker; no storage permission needed, the user picks the file.
     // The lambda gets the chosen file's Uri, or null if the dialog was cancelled
     val importLauncher = rememberLauncherForActivityResult(
@@ -662,7 +733,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     onToggleLyrics = { showLyrics = !showLyrics },
                     loadUserLyrics = { id -> userLyricsDao.get(id) },
                     background = themeSettings.nowBackground,
-                    onToggleFavorite = { currentTrack?.let { toggleFavorite(it.id) } }
+                    onToggleFavorite = { currentTrack?.let { toggleFavorite(it.id) } },
+                    fetching = fetching,
+                    onFetchAll = { currentTrack?.let(onFetchAll) },
+                    lyricsReload = lyricsReload,
                 )
 
                 Tab.PLAYLISTS -> when (val target = openedList) {

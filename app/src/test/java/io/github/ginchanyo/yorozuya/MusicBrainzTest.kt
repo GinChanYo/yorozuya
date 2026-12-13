@@ -35,11 +35,27 @@ class MusicBrainzTest {
 
         assertEquals(2, result.size)
         assertEquals(
-            CoverCandidate("b1392450-e666-3926-a536-22c65f834433", "OK Computer", "Radiohead", "1997", "Album"),
+            CoverCandidate("b1392450-e666-3926-a536-22c65f834433", "OK Computer", "Radiohead", "1997", "Album", 100),
             result[0]
         )
         assertNull(result[1].year)
         assertNull(result[1].type)
+        // No score in the JSON -> 0, never picked automatically
+        assertEquals(0, result[1].score)
+    }
+
+    @Test
+    fun `auto candidates keep order, drop low scores, take at most three`() {
+        fun c(id: String, score: Int) = CoverCandidate(id, "T", "A", null, null, score)
+        val items = listOf(c("a", 95), c("b", 80), c("c", 100), c("d", 90), c("e", 99))
+
+        assertEquals(listOf("a", "c", "d"), pickAutoCandidates(items).map { it.mbid })
+    }
+
+    @Test
+    fun `no confident candidates gives an empty list`() {
+        val items = listOf(CoverCandidate("a", "T", "A", null, null, AUTO_COVER_MIN_SCORE - 1))
+        assertTrue(pickAutoCandidates(items).isEmpty())
     }
 
     @Test

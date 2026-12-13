@@ -1,5 +1,6 @@
 package io.github.ginchanyo.yorozuya
 
+import android.content.Context
 import android.net.Uri
 import coil3.ImageLoader
 import coil3.asImage
@@ -10,9 +11,12 @@ import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
 import coil3.size.pxOrElse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // Request data for a track's cover. Own type instead of a bare Uri, so only our fetcher handles it
-// and Coil's built-in ones keep handling ordinary image uris. Later: cover.jpg / network fallbacks go here
+// and Coil's built-in ones keep handling ordinary image uris. cover.jpg comes for free (MediaProvider falls back
+// to it inside loadThumbnail); user-picked / downloaded covers are Files, chosen in Track.artworkModel()
 data class TrackArtwork(val uri: Uri)
 
 // Loads the picture embedded in an audio file. Coil runs fetch() on a background thread itself,
@@ -53,4 +57,13 @@ class TrackArtworkFetcher(
 // Memory cache key for TrackArtwork; without a keyer Coil doesn't cache our type in memory at all
 class TrackArtworkKeyer : Keyer<TrackArtwork> {
     override fun key(data: TrackArtwork, options: Options): String = data.uri.toString()
+}
+
+// Does the audio file have a cover of its own (embedded or cover.jpg)? Fetch all looks online only when not.
+// runCatching - try/catch folded into a Result value; only success matters, not the picture.
+// 64px: the smallest useful decode, the bitmap is thrown away
+suspend fun hasFileArtwork(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        context.contentResolver.loadThumbnail(uri, android.util.Size(64, 64), null)
+    }.isSuccess
 }
