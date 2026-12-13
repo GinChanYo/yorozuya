@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 // MediaSessionService - ready template made by Google, that calls foreground-service and draws notification with buttons
@@ -181,8 +182,9 @@ class PlaybackService : MediaSessionService() {
         return if (fresh == item) item else fresh
     }
 
-    // Keeps the queue's metadata in sync with the library + user tag corrections (track_overrides):
-    // the first emission fills titles into a queue restored from ids, every later one applies an Edit tags change.
+    // Keeps the queue's metadata (tags and custom artwork) in sync with the library, user tag corrections
+    // (track_overrides), and custom cover assignments (custom_artwork): the first emission fills metadata into a
+    // queue restored from ids, and every later emission applies tag or cover changes.
     // Same uri -> ExoPlayer updates the items in place, playback continues.
     // Runs for the whole life of the service; serviceScope.cancel() in onDestroy stops the collect loop.
     // Known limit: the library is loaded once, at service start
@@ -190,17 +192,30 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             // Heavy MediaStore query - once; each emission below only merges in memory
             val library = loadTracks(this@PlaybackService)
-            // collect - suspend loop over the Flow's values (C# "await foreach"); never ends by itself
-            YorozuyaDatabase.get(this@PlaybackService).trackOverrideDao().observeAll().collect { overrides ->
+            val db = YorozuyaDatabase.get(this@PlaybackService)
+            val artworkDir = ArtworkStorage.dir(this@PlaybackService)
+            // combine emits whenever either flow changes, passing the latest value from both
+            combine(
+                db.trackOverrideDao().observeAll(),
+                db.customArtworkDao().observeAll(),
+            ) { overrides, artwork ->
+                // "a to b" = Pair(a, b): both lists travel as one value
+                overrides to artwork
+            // collect - suspend loop over the Flow's values (C# "await foreach"); never ends by itself.
+            // (overrides, artwork) - destructuring: the Pair unpacked into two variables, like a C# tuple
+            }.collect { (overrides, artwork) ->
                 // associateBy - list -> map by key (LINQ ToDictionary); key is a String like mediaId
-                val byId = library.withOverrides(overrides).associateBy { it.id.toString() }
+                val byId = library
+                    .withOverrides(overrides)
+                    .withCustomArtwork(artwork, artworkDir)
+                    .associateBy { it.id.toString() }
                 // Read the queue only now: it may have changed since the last emission
                 val items = readItems(player)
                 val filled = items.map { withMetadata(it, byId) }
                 // One call = one queue update for the UI and the notification, not one per item.
                 // Nothing changed -> no update at all
                 if (filled != items) player.replaceMediaItems(0, items.size, filled)
-                // The order before shuffle too, or turning shuffle off would bring the old titles back
+                // The order before shuffle too, or turning shuffle off would bring the old metadata back
                 originalOrder = originalOrder.map { withMetadata(it, byId) }
             }
         }
