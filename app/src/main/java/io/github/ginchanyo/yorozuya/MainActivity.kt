@@ -51,6 +51,7 @@ import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
 import io.github.ginchanyo.yorozuya.ui.theme.YorozuyaTheme
@@ -77,6 +78,8 @@ class MainActivity : ComponentActivity() {
                     .components {
                         add(TrackArtworkKeyer())
                         add(TrackArtworkFetcher.Factory())
+                        // http(s) images (Cover Art Archive) through our shared OkHttpClient; disk cache is on by default
+                        add(OkHttpNetworkFetcherFactory(callFactory = { httpClient }))
                     }
                     // Fade the cover in instead of popping; skipped on memory cache hits
                     .crossfade(true)
@@ -296,7 +299,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                             ArtworkStorage.deleteIfUnused(context, customArtworkDao, fileName)
                         }
                     } catch (e: IOException) {
-                        showMessage("Couldn't copy the image")
+                        showMessage("Couldn't save the image")
                     }
                 }
             }

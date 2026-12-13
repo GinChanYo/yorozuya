@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -23,12 +24,29 @@ object ArtworkStorage {
         val fileName = "${UUID.randomUUID()}.jpg"
         val outFile = File(dir(context), fileName)
         try {
-            // use - C# "using": the stream is closed even on an exception
-            context.contentResolver.openInputStream(source)?.use { input ->
-                outFile.outputStream().use { output ->
-                    input.copyTo(output)
+            // Picked online (Cover Art Archive URL) -> download; picked on the phone -> copy from the content uri.
+            // CAA answers with a redirect to archive.org, OkHttp follows it
+            if (source.scheme == "http" || source.scheme == "https") {
+                val url = source.toString().toHttpUrl()
+                httpClient.newCall(appRequest(url)).execute().use { response ->
+                    // Caught below like a copy failure: the half-written file is deleted, AppScaffold shows a message
+                    if (!response.isSuccessful) {
+                        throw IOException("HTTP ${response.code}")
+                    }
+                    response.body.byteStream().use { input ->
+                        outFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
                 }
-            } ?: throw IOException("Cannot open input stream for uri: $source")
+            } else {
+                // use - C# "using": the stream is closed even on an exception
+                context.contentResolver.openInputStream(source)?.use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IOException("Cannot open input stream for uri: $source")
+            }
         } catch (e: IOException) {
             // Don't leave a half-written file behind that no row points to
             outFile.delete()

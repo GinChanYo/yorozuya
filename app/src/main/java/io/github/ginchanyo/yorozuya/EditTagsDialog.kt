@@ -63,6 +63,8 @@ fun EditTagsDialog(
     var pickedUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var removeCover by rememberSaveable { mutableStateOf(false) }
     var applyToAlbum by rememberSaveable { mutableStateOf(false) }
+    // MusicBrainz search dialog open
+    var showCoverSearch by rememberSaveable { mutableStateOf(false) }
 
     // System Photo Picker: no permission needed, the app gets temporary read access to the picked image only.
     // Enough for us: the image is copied into app storage on Save. uri null = picker closed without a choice
@@ -89,7 +91,7 @@ fun EditTagsDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Cover row: thumbnail with ✕ in the corner, "From phone" button. MusicBrainz button comes in stage D
+                // Cover row: thumbnail with ✕ in the corner, stacked source buttons on the right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -121,21 +123,37 @@ fun EditTagsDialog(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            pickImage.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_folder_open),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        // Standard gap between a button's icon and its text
-                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                        Text("From phone")
+                        OutlinedButton(
+                            onClick = {
+                                pickImage.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_folder_open),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            // Standard gap between a button's icon and its text
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text("From phone")
+                        }
+
+                        OutlinedButton(
+                            onClick = { showCoverSearch = true },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text("MusicBrainz")
+                        }
                     }
                 }
 
@@ -228,4 +246,20 @@ fun EditTagsDialog(
             }
         },
     )
+
+    // Opens over this dialog. Searches what the fields say now (a just-corrected album included);
+    // blank album -> the title (for singles it is the album). The pick goes into the same pickedUri as a phone image:
+    // preview in the thumbnail, downloaded and saved on Save. 500px - enough for the Now screen
+    if (showCoverSearch) {
+        CoverSearchDialog(
+            initialAlbum = album.ifBlank { title },
+            initialArtist = artist,
+            onPick = { candidate ->
+                pickedUri = Uri.parse(coverArtUrl(candidate.mbid, 500))
+                removeCover = false
+                showCoverSearch = false
+            },
+            onDismiss = { showCoverSearch = false },
+        )
+    }
 }

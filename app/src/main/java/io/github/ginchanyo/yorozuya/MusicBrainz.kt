@@ -101,6 +101,8 @@ suspend fun searchCovers(query: String): CoverSearchResult = withContext(Dispatc
 
         httpClient.newCall(appRequest(url)).execute().use { response ->
             when {
+                // 503 = MusicBrainz overloaded / search server down (lookups may still work); retry later
+                response.code == 503 -> CoverSearchResult.Error("MusicBrainz is busy, try again later")
                 !response.isSuccessful -> CoverSearchResult.Error("HTTP ${response.code}")
                 else -> CoverSearchResult.Success(parseReleaseGroups(response.body.string()))
             }

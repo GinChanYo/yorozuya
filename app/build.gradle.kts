@@ -73,5 +73,6 @@ dependencies {
     implementation(libs.androidx.palette)
     implementation(libs.androidx.documentfile)
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     ksp(libs.androidx.room3.compiler)
 }
