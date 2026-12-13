@@ -1,7 +1,6 @@
 package io.github.ginchanyo.yorozuya
 
 import android.net.Uri
-import android.util.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,31 +23,34 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
-
+// Full cover for the Now screen as a plain bitmap: drawn twice (square + blurred background) and fed to Palette,
+// so AsyncImage doesn't fit here. null while loading or when there is no cover
 @Composable
-fun rememberArtwork(uri: Uri, sizePx: Int = 512): ImageBitmap?{
+fun rememberArtwork(uri: Uri, sizePx: Int = 512): ImageBitmap? {
     val context = LocalContext.current
     // produceState - bridge between async work and Compose. Coroutine launches inside and everything that is
     // assigned to value, becomes state that screen observes. null at first, then image. Key uri like in
     // LaunchedEffect: track changed, loading restarted
-    return produceState<ImageBitmap?>(initialValue = null, uri){
-        // withContext(Dispatchers.IO) - core of this step. Stream is blocking file from reading,
-        // and it's done in main, interface freezes during load. Dispatchers.IO is a thread pool
-        // specifically designed for waiting on disk and network operations;
-        // withContext moves block there and returns result back.
-        value = withContext(Dispatchers.IO){
-            try {
-                context.contentResolver
-                    .loadThumbnail(uri, Size(sizePx, sizePx), null)
-                    .asImageBitmap()
-            } catch (e: IOException){
-                null
-            }
-        }
+    return produceState<ImageBitmap?>(initialValue = null, uri) {
+        val request = ImageRequest.Builder(context)
+            .data(TrackArtwork(uri))
+            // Explicit size: execute() runs outside layout, Coil has no constraints to take it from
+            .size(sizePx)
+            // Software bitmap: Palette reads pixels, a hardware bitmap (GPU memory) can't be read
+            .allowHardware(false)
+            .build()
+        // Same app-wide loader as AsyncImage (shared cache); runs in the background itself, no withContext
+        val result = context.imageLoader.execute(request)
+        // ErrorResult (no cover) -> null
+        value = (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
     }.value
 }
 
