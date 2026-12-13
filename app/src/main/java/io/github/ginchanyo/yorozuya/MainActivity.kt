@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
@@ -453,7 +454,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                             var saved = false
                             for (c in pickAutoCandidates(r.items)) {
                                 try {
-                                    val name = ArtworkStorage.save(context, Uri.parse(coverArtUrl(c.mbid, 500)))
+                                    val name = ArtworkStorage.save(context, coverArtUrl(c.mbid, 500).toUri())
                                     customArtworkDao.setAll(listOf(CustomArtworkEntity(track.id, name)))
                                     parts += "Cover saved"
                                     saved = true

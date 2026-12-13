@@ -15,11 +15,13 @@ Motivation: Namida met all needs, but updated rarely and some features broke. Wa
 * Room — favorites, playlists, metadata overrides
 * kotlinx.serialization — backup file (JSON)
 * MaterialKolor — color themes from one seed color
-* Coil 3 — album art (requires a separate `coil-network-okhttp` artifact)
+* Coil 3 — album art: memory/disk cache, our own `Fetcher` for embedded covers, `coil-network-okhttp` for Cover Art Archive
 * youtubedl-android — downloading from YouTube
 * LRCLIB — synchronized lyrics
-* OkHttp — HTTP for LRCLIB (and later MusicBrainz); responses parsed with kotlinx.serialization
+* OkHttp — HTTP for LRCLIB, MusicBrainz and Coil (one shared client, `Http.kt`); responses parsed with kotlinx.serialization
 * MusicBrainz + Cover Art Archive — online album art
+
+`compileSdk` 37.1 (minor SDK release; required by Compose 1.13 / Coil 3.7, compile-time only), `targetSdk` 37.
 
 `minSdk 33`. Reason: NewPipe/yt-dlp doesn't require desugaring on 33+, and no branching permission code is needed — `READ_MEDIA_AUDIO` exists since 33.
 
@@ -42,11 +44,32 @@ Bad metadata is fixed by writing to Room (track ID + corrected fields) rather th
 
 ### Album art search order
 
+0. Picked by the user (from the phone or from MusicBrainz) — wins over everything; see "Custom covers"
 1. Embedded in the file — done in 0.1 via `ContentResolver.loadThumbnail(uri, Size, null)` instead of `MediaMetadataRetriever.embeddedPicture`: it reads the same embedded picture, but decodes it straight to the requested size (128px for a list row instead of the full cover), and needs no retriever object to open and release
-2. `cover.jpg` / `folder.jpg` in the same folder
-3. Network (MusicBrainz → MBID → Cover Art Archive)
+2. `cover.jpg` / `folder.jpg` in the same folder — **free**: `loadThumbnail` asks MediaProvider, which falls back to images in the track's folder (checked on the device 2026-12-13). Folder = album, so every coverless track of the folder gets it; a flat mixed folder is solved by picking covers by hand
+3. Network (MusicBrainz → release group → Cover Art Archive) — **only on request** (the dialog or "Fetch all"), never in the background: MusicBrainz allows 1 request per second, a library of 1000 songs would be 1000 requests
 
-MusicBrainz requires a meaningful User-Agent with the app name and repository link.
+The order is one line, `Track.artworkModel() = customArtwork ?: TrackArtwork(uri)`. MusicBrainz requires a meaningful User-Agent with the app name and repository link.
+
+### Coil with our own Fetcher
+
+Coil gives a memory cache (lists no longer re-decode covers after scrolling back), cancellation, sizing from the layout and a disk cache for network images. It can't read a picture embedded in an audio file, so the track's cover is its own data type `TrackArtwork(uri)` with a `Fetcher` (calls `loadThumbnail`) and a `Keyer` (without one Coil doesn't memory-cache a custom type). Registered once with `setSingletonImageLoaderFactory` in `MainActivity` — there is no `Application` class. The Now screen needs the bitmap itself (square, blur and Palette), so it calls `imageLoader.execute` with `allowHardware(false)`: Palette reads pixels, a hardware bitmap can't be read.
+
+### Notification artwork: own `BitmapLoader`
+
+ExoPlayer extracts only the embedded picture for the notification. `artworkUri` points to the audio file (or the custom cover file), and `TrackBitmapLoader` turns it into a bitmap with `loadThumbnail` — so `cover.jpg` reaches the notification too. `loadBitmapFromMetadata` is overridden for the order custom → embedded → `loadThumbnail`: Media3's default tries the embedded bytes first. Not Coil: the service can start without the Activity, where the Coil singleton is registered.
+
+### Custom covers: copied into app storage
+
+A picked image (a phone photo or a Cover Art Archive download) is **copied** into `filesDir/artwork` under a random UUID name; table `custom_artwork(trackId, filename)` keeps only the name (paths differ after a reinstall). A copy needs no persistable permission, works offline and survives the original being moved. The random name lets an album share one file ("Apply to whole album") and gives every pick a new path, so Coil's cache never serves the previous picture; a file is deleted once no row points to it. Applied on Save together with the tags; ✕ removes the custom cover.
+
+### Online sources: only open ones without keys
+
+A source with risky terms or one that asks the user for a key is dropped outright, even if it works better. Rejected (2026-12-13): Deezer (no local copies of content, approved developers only), iTunes Search (promotional use only), Last.fm / Discogs / TheAudioDB (keys), Spotify (no storing, Spotify playback only). MusicBrainz + Cover Art Archive (open data) stay the only cover source — when their search is down, we wait.
+
+### "Fetch all" fills only what is missing
+
+One tap on Now: a cover only when the track has none at all (no custom, no embedded, no `cover.jpg`) — the first MusicBrainz result with score ≥ 90 that really has an image, saved for the current track only (an automatic action stays narrow; the whole album is a checkbox in the dialog); lyrics only when they aren't found yet. Anything the user chose or the file has is never replaced.
 
 ### Typography: one main typeface, one accent, one monospace
 
@@ -276,15 +299,17 @@ Not in any list:
 Everything about fetching what a file lacks and remembering it.
 
 * ✅ Room override table, "Edit tags" from Now and the long-press menu, notification follows, corrections in the backup (see "Override table instead of rewriting tags") (2026-12-13)
-* Coil 3 for loading and caching artwork (now every row re-reads its cover after scrolling back)
-* `cover.jpg` / `folder.jpg` fallback (step 2 of "Album art search order")
-* Online cover art: MusicBrainz → Cover Art Archive (step 3 of "Album art search order")
-* "Fetch all" button on the "Now" tab: artwork and lyrics for the current track in one tap (IDEAS #15)
-* Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16)
+* ✅ Coil 3 for loading and caching artwork (see "Coil with our own Fetcher") (2026-12-13)
+* ✅ `cover.jpg` / `folder.jpg` fallback — comes from MediaProvider, also in the notification (see "Album art search order", "Notification artwork: own `BitmapLoader`") (2026-12-13)
+* ✅ Online cover art: MusicBrainz → Cover Art Archive, "Find cover" in Edit tags & cover (2026-12-13; search results not seen on the device yet — MusicBrainz search was down)
+* ✅ "Fetch all" button on the "Now" tab: missing cover and lyrics for the current track in one tap (IDEAS #15) (see the decision about "Fetch all" above) (2026-12-13)
+* Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16) — design accepted: table with the tags it was fetched with, NotFound retried after 30 days, Settings → "Clear lyrics cache"
+* Custom covers in the backup
 * ✅ Revisit `NotFound` caching together with the override table: a tag edit drops the track's cache entry and re-fetches (2026-12-13)
 
 ### Done beyond the plan
 
+* ✅ Custom covers: picked from the phone or MusicBrainz, whole album at once, notification follows (see "Custom covers: copied into app storage") (2026-12-13)
 * ✅ LRCLIB fallback search when the exact lookup finds nothing; tags from a picked search result on confirmation (see "LRCLIB: exact lookup first, fuzzy search as a fallback") (2026-12-13)
 * ✅ Lyrics folder chosen once in Settings: `.lrc` export overwrites `song.lrc` instead of creating `song (1).lrc` (see "Lyrics folder: chosen once, export overwrites") (2026-12-12)
 

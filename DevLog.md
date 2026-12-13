@@ -1760,3 +1760,58 @@ This resolves most of the "Known issues" from the previous entry (all except the
 ### Known issues / next steps
 - Overrides are keyed by MediaStore id like the other tables: a rescanned file with a new id loses them (a backup restore finds it again by path).
 - 0.4 continues: Coil, `cover.jpg`, MusicBrainz, "Fetch all", offline LRCLIB lyrics.
+
+---
+
+## 2026-12-13 — Cover art: Coil, cover.jpg, custom covers, MusicBrainz, "Fetch all"
+
+### Added: Coil 3 for every cover
+- Why: covers had no cache — `LazyColumn` drops rows that scroll away, so scrolling back decoded each cover from the file again ("♪" flicker).
+- Coil can't read a picture embedded in an audio file, so it is taught through its extension points: `data class TrackArtwork(uri)` (own type, so only our code handles it), `TrackArtworkFetcher` (`loadThumbnail` at the size Coil asks for, `options.size.width.pxOrElse { 512 }`, `isSampled = true`) + `Factory`, `TrackArtworkKeyer` (without a keyer Coil doesn't memory-cache a custom type). Registered once in `MainActivity` with `setSingletonImageLoaderFactory { ImageLoader.Builder(it).components { … }.crossfade(true).build() }`.
+- `ArtworkThumb` (lists, mini player) = "♪" `Text` under an `AsyncImage`; no `sizePx` any more, Coil takes the size from the layout. `rememberArtwork` (Now: square, blur, Palette) keeps its `ImageBitmap?` signature, inside `imageLoader.execute(request)` with `.size(sizePx)` and `.allowHardware(false)` (Palette reads pixels, a hardware bitmap can't be read).
+- Build: Coil 3.7.0 pulled Compose 1.13 (Gradle picks the newest version on a conflict), which requires `compileSdk` 37.1: `release(37) { minorApiLevel = 1 }`, platform 37.1 installed, `composeBom` → `2026.12.00` so the BOM matches what is built. `targetSdk` stays 37.
+
+### Found: `cover.jpg` costs nothing
+- Experiment: a coverless track next to a `cover.jpg` shows it. `loadThumbnail` asks MediaProvider, which falls back to `cover.jpg` / `folder.jpg` / `albumart` images in the same folder. All coverless tracks of that folder get it (folder = album). No code written.
+
+### Added: notification artwork loader (`TrackBitmapLoader`)
+- Notification / lock screen showed embedded art only (ExoPlayer extracts `artworkData` from the tags), not `cover.jpg`.
+- `toMediaItem()` sets `artworkUri` (the audio file, or the custom cover file); `TrackBitmapLoader : BitmapLoader by default` (interface delegation, `default = DataSourceBitmapLoader(context)` kept in a field): `loadBitmap` → `file://` to the default loader, anything else → `loadThumbnail` on a Guava `listeningDecorator(newSingleThreadExecutor())`. `loadBitmapFromMetadata` overridden for the order custom file → `artworkData` → `loadThumbnail` (Media3's default tries `artworkData` first, so a custom cover would lose). Wrapped in `CacheBitmapLoader`, set with `MediaSession.Builder.setBitmapLoader`, executor shut down in `onDestroy`. Not Coil: the service can start without the Activity, where the Coil singleton lives.
+
+### Added: custom covers (table `custom_artwork`, DB 6 → 7)
+- `CustomArtworkEntity(trackId PK, fileName)` (column `filename` via `@ColumnInfo`: the device DB was already migrated when the field was renamed), `CustomArtworkDao`: `observeAll()`, `setAll(rows)`, `remove`, `removeAll(ids)` (`IN (:ids)`), `countByFile`.
+- `ArtworkStorage` (`object`): images copied into `filesDir/artwork` under a random UUID name (album tracks share one file; a new pick = new path, so Coil's cache never serves the old image); `save(context, uri)` copies a `content://` uri or downloads an `http(s)` one, deletes a half-written file on `IOException`; `deleteIfUnused` removes a file no row points to.
+- `Track.customArtwork: File?`, `List<Track>.withCustomArtwork(rows, dir)`, `Track.artworkModel(): Any = customArtwork ?: TrackArtwork(uri)` — the priority custom > embedded > `cover.jpg` lives in this one line. `allTracks = rawTracks.withOverrides(…).withCustomArtwork(…)`.
+
+### Changed: "Edit tags" → "Edit tags & cover"
+- Top of `EditTagsDialog`: thumbnail with ✕ (only when there is something to remove) + "From phone" (Photo Picker `PickVisualMedia(ImageOnly)`, no permission) + "MusicBrainz"; "Apply to whole album (N tracks)" (same album + artist) when the cover changes. Applied on Save like tags; Cancel discards everything. Long-press item renamed.
+- `CoverEdit(uri?, wholeAlbum)`, `onSave(override, tagsChanged, cover?)`: tags are written only when they changed (no needless LRCLIB re-fetch). `onEditSave` in `AppScaffold`: old file names read before the write, `save` + `setAll` or `removeAll`, then `deleteIfUnused`.
+- `ArtworkThumb(model: Any, …)` + an overload by `Track`.
+
+### Changed: notification follows custom covers
+- `syncMetadata()` in `PlaybackService` listens to `combine(overrides, customArtwork)` and applies both.
+
+### Added: MusicBrainz + Cover Art Archive
+- `Http.kt`: `httpClient`, `USER_AGENT`, `appRequest(url)` moved out of `Lyrics.kt`, shared with MusicBrainz and Coil (`OkHttpNetworkFetcherFactory(callFactory = { httpClient })`, `coil-network-okhttp`).
+- `MusicBrainz.kt`: private `@Serializable` models with `@SerialName("release-groups")` etc., `CoverCandidate(mbid, title, artist, year?, type?, score)`, `parseReleaseGroups`, `buildReleaseGroupQuery(album, artist?)` (Lucene, escapes `\` then `"`), `coverArtUrl(mbid, size)`, `searchCovers(query)` (`limit=12`; 503 → "MusicBrainz is busy, try again later"), `pickAutoCandidates` (score ≥ `AUTO_COVER_MIN_SCORE = 90`, first 3). `MusicBrainzTest`: 10 tests, 51 in total.
+- `CoverSearchDialog`: album + artist fields, auto-search, IME Search, previous search cancelled, `LazyVerticalGrid(GridCells.Fixed(3))` of `front-250` thumbnails; a cell is clickable only once its image loaded (many release groups have no art). The pick goes into the same `pickedUri` as a phone image (`front-500`).
+- MusicBrainz **search** answered 503 "currently busy" all evening while lookups by id and Cover Art Archive worked: their search server, not our code. Search results not seen on the device yet.
+
+### Added: "Fetch all" on Now
+- `ic_sync` in the top row (both modes), spinner while running. `onFetchAll(track)` in `AppScaffold` fills only what is **missing**: a cover only when the track has none (`customArtwork == null && !hasFileArtwork()` — `runCatching { loadThumbnail(64px) }`), saved for the current track; lyrics only when the cache isn't `Found` / `Instrumental` → `fetchLyrics`, cache, `lyricsReload++` (an extra key of Now's lyrics `produceState`). One snackbar with the outcome.
+
+### Decided: online sources
+- Deezer rejected (terms: no local copies of content, approved developers only). Also rejected: iTunes Search (promotional use only), Last.fm / Discogs / TheAudioDB (keys), Spotify (no storing). Rule: an API with risky terms or one that asks the user for keys is dropped outright. MusicBrainz + Cover Art Archive stay the only cover source.
+
+### Bugs fixed during development
+- **Gradle "didn't build" twice**: missing Coil imports in `MainActivity`; then the AAR metadata check (only `assemble` runs it, `compileDebugKotlin` doesn't) wanted `compileSdk` 37.1.
+- **`remove` in `CustomArtworkDao` without `suspend`**: would throw "Cannot access database on the main thread" from the Save coroutine.
+- **`tracksById` declared after `onEditSave`**, which used it; the lyrics editor's "Use tags from LRCLIB?" still called the renamed `onTagsSave`.
+- **`LrcLibResponse` turned into `sponse`** while moving the HTTP helpers out of `Lyrics.kt`.
+- **Version catalog entry mixed `module = "group"` with `name`** → "Invalid module notation".
+
+### Known issues / next steps
+- MusicBrainz search not device-tested yet (both the dialog and Fetch all's cover part).
+- Custom covers aren't in the backup; rows/files of tracks deleted from the library stay.
+- `ArtworkStorage.save` copies a picked photo whole, no downscaling.
+- Next: offline LRCLIB lyrics (design accepted: table with the tags it was fetched with, NotFound retried after 30 days, Settings → "Clear lyrics cache").

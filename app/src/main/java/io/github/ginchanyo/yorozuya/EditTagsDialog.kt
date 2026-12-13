@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 
 // Cover change from the dialog, applied on Save. uri = picked image (copied into app storage on Save),
 // null = remove the custom cover (back to embedded / cover.jpg). wholeAlbum - the same for every track of the album
@@ -255,7 +256,7 @@ fun EditTagsDialog(
             initialAlbum = album.ifBlank { title },
             initialArtist = artist,
             onPick = { candidate ->
-                pickedUri = Uri.parse(coverArtUrl(candidate.mbid, 500))
+                pickedUri = coverArtUrl(candidate.mbid, 500).toUri()
                 removeCover = false
                 showCoverSearch = false
             },
