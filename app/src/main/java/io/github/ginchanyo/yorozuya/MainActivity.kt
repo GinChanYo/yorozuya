@@ -49,6 +49,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.request.crossfade
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
 import io.github.ginchanyo.yorozuya.ui.theme.YorozuyaTheme
 import io.github.ginchanyo.yorozuya.ui.theme.rememberThemeSettings
@@ -66,6 +69,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            // One app-wide ImageLoader (shared memory cache) that knows how to load embedded track covers.
+            // Every AsyncImage / imageLoader call in the app uses it
+            setSingletonImageLoaderFactory { context ->
+                ImageLoader.Builder(context)
+                    .components {
+                        add(TrackArtworkKeyer())
+                        add(TrackArtworkFetcher.Factory())
+                    }
+                    // Fade the cover in instead of popping; skipped on memory cache hits
+                    .crossfade(true)
+                    .build()
+            }
             val themeSettings = rememberThemeSettings()
             YorozuyaTheme(
                 theme = themeSettings.theme,

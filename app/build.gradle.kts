@@ -14,7 +14,8 @@ room3{
 android {
     namespace = "io.github.ginchanyo.yorozuya"
     compileSdk {
-        version = release(37)
+        // 37.1 (minor SDK release): required by Compose 1.13 / Coil 3.7. Compile-time APIs only, targetSdk stays 37
+        version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
@@ -71,5 +72,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.palette)
     implementation(libs.androidx.documentfile)
+    implementation(libs.coil.compose)
     ksp(libs.androidx.room3.compiler)
 }
