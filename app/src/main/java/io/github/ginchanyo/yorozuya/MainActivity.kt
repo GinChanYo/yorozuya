@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
@@ -153,6 +154,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             .withOverrides(overrides)
             .withCustomArtwork(customArtwork, ArtworkStorage.dir(context))
     }
+    // Declared right here: lambdas below (onEditSave) read it, and a local val must exist before it's used
+    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
 
     // Set once loadTracks has finished: an empty allTracks alone can't tell "still loading" from "no music"
     var libraryLoaded by remember { mutableStateOf(false) }
@@ -250,18 +253,54 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }
 
-    // Save of the "Edit tags" dialog: null = no corrections left (Reset or every field back to the file tag) -> row deleted.
-    // The Flow brings the new tags into allTracks by itself
-    val onTagsSave: (Long, TrackOverrideEntity?) -> Unit = { id, entity ->
+    // Save of the "Edit tags & cover" dialog. entity null = no tag corrections left (Reset or every field back to
+    // the file tag) -> row deleted; tags are written only when changed. cover null = cover untouched.
+    // The Flows bring the new tags and covers into allTracks by themselves
+    val onEditSave: (Long, TrackOverrideEntity?, Boolean, CoverEdit?) -> Unit = { id, entity, tagsChanged, cover ->
         scope.launch {
-            // Before the write: a cached NotFound must be gone by the time the new tags reach the Now screen,
-            // so its lyrics restart (keys = tags) and search LRCLIB again
-            LyricsCache.remove(id)
-            if (entity == null) {
-                trackOverrideDao.remove(id)
-            } else {
-                trackOverrideDao.set(entity)
+            if (tagsChanged) {
+                // Before the write: a cached NotFound must be gone by the time the new tags reach the Now screen,
+                // so its lyrics restart (keys = tags) and search LRCLIB again
+                LyricsCache.remove(id)
+                if (entity == null) {
+                    trackOverrideDao.remove(id)
+                } else {
+                    trackOverrideDao.set(entity)
+                }
             }
+
+            if (cover != null) {
+                val track = tracksById[id]
+                if (track != null) {
+                    val ids = if (cover.wholeAlbum) {
+                        allTracks.sameAlbum(track).map { it.id }
+                    } else {
+                        listOf(id)
+                    }
+                    // Old file names before the write: afterwards the rows already point to the new file
+                    val oldFiles = customArtwork
+                        .filter { it.trackId in ids }
+                        .map { it.fileName }
+                        .distinct()
+
+                    try {
+                        if (cover.uri != null) {
+                            // Copy first, rows second: a failed copy leaves the old cover in place
+                            val name = ArtworkStorage.save(context, cover.uri)
+                            customArtworkDao.setAll(ids.map { CustomArtworkEntity(it, name) })
+                        } else {
+                            customArtworkDao.removeAll(ids)
+                        }
+                        // A file still used by other tracks (album) stays
+                        oldFiles.forEach { fileName ->
+                            ArtworkStorage.deleteIfUnused(context, customArtworkDao, fileName)
+                        }
+                    } catch (e: IOException) {
+                        showMessage("Couldn't copy the image")
+                    }
+                }
+            }
+
             editTagsTrackId = null
         }
     }
@@ -278,7 +317,6 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }.collectAsState(initial = emptyList())
 
-    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
     val lyricsEditorTrack = lyricsEditorTrackId?.let { tracksById[it] }
     // Counts show only tracks present in the library. Rows with missing ids stay in the database on purpose:
     // put the SD card back or rename the file back, and they work again
@@ -570,7 +608,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     // (override row, lyrics cache dropped, the Flow spreads the new tags everywhere)
                     onApplyTags = { title, artist, album ->
                         rawTracksById[lyricsEditorTrack.id]?.let { original ->
-                            onTagsSave(original.id, buildOverride(original, title, artist, album))
+                            onEditSave(original.id, buildOverride(original, title, artist, album), true, null)
                             showMessage("Tags updated")
                         }
                     },
@@ -720,8 +758,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     original = originalTrack,
                     current = currentTrackForEdit,
                     hasOverride = overrides.any { it.trackId == tagEditId },
-                    onSave = { entity -> onTagsSave(tagEditId, entity) },
-                    onDismiss = { editTagsTrackId = null }
+                    // For the "Apply to whole album (N tracks)" checkbox
+                    albumSize = allTracks.sameAlbum(currentTrackForEdit).size,
+                    onSave = { o, changed, cover -> onEditSave(tagEditId, o, changed, cover) },
+                    onDismiss = { editTagsTrackId = null },
                 )
             }
         }

@@ -22,4 +22,8 @@ interface CustomArtworkDao {
     // How many tracks still use this file; 0 -> the file can be deleted
     @Query("SELECT COUNT(*) FROM custom_artwork WHERE filename = :fileName")
     suspend fun countByFile(fileName: String): Int
+
+    // ✕ + "whole album": one query for all tracks; Room expands the list into IN (1, 2, 3)
+    @Query("DELETE FROM custom_artwork WHERE trackId IN (:ids)")
+    suspend fun removeAll(ids: List<Long>)
 }

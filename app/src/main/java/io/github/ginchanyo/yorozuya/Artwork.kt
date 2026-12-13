@@ -55,11 +55,11 @@ fun rememberArtwork(track: Track, sizePx: Int = 512): ImageBitmap? {
     }.value
 }
 
-// Small rounded cover used in list rows and the mini player; "♪" while loading or when the file has no cover.
+// Small rounded cover used in list rows, the mini player, and dialogs; "♪" while loading or when unavailable.
 // size - how big it is on screen (dp). Decoded size isn't passed: Coil takes it from the layout constraints
 @Composable
 fun ArtworkThumb(
-    track: Track,
+    model: Any,
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -74,17 +74,26 @@ fun ArtworkThumb(
         // Box children are drawn in order, like layers: "♪" below, the cover on top. AsyncImage draws nothing
         // while loading or on error (no cover), so "♪" shows through; a loaded opaque cover hides it
         Text("♪")
-        // model - our own data type, Coil picks TrackArtworkFetcher by it.
+        // model - accepts File, Uri, TrackArtwork, etc., and Coil resolves the matching Fetcher by type.
         // contentDescription = null - decorative image, screen readers skip it (title is read instead).
         // ContentScale.Crop - fill the box, trim what doesn't fit, keep proportions
         AsyncImage(
-            model = track.artworkModel(),
+            model = model,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
     }
 }
+
+// Overload by Track (picked by argument type, as in C#): list rows and the mini player call this one.
+// The dialog calls the model version to preview a picked, not yet saved image
+@Composable
+fun ArtworkThumb(
+    track: Track,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) = ArtworkThumb(track.artworkModel(), size, modifier)
 
 // Background color picked from the artwork: vibrant swatch if the image has one, dominant otherwise.
 // null while computing or when there is no artwork. Key artwork - new cover, new color

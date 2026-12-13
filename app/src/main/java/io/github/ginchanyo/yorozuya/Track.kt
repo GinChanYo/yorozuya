@@ -76,3 +76,10 @@ fun List<Track>.withCustomArtwork(rows: List<CustomArtworkEntity>, dir: File): L
 // Any (C# object): Coil accepts any model and picks the fetcher by its type - File is built in, TrackArtwork is ours.
 // The priority "custom > embedded > cover.jpg" lives in this one line
 fun Track.artworkModel(): Any = customArtwork ?: TrackArtwork(uri)
+
+// Tracks of the same album: same album and artist (the corrected tags, as shown). Artist too, so two different
+// "Greatest Hits" don't merge. Blank album -> only the track itself
+fun List<Track>.sameAlbum(track: Track): List<Track> {
+    if (track.album.isNullOrBlank()) return listOf(track)
+    return filter { it.album == track.album && it.artist == track.artist }
+}

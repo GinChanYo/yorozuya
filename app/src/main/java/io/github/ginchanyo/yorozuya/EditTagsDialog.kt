@@ -1,10 +1,26 @@
 package io.github.ginchanyo.yorozuya
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,33 +29,136 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
-// "Edit tags": corrections stored in Room (track_overrides), the audio file is never touched.
+// Cover change from the dialog, applied on Save. uri = picked image (copied into app storage on Save),
+// null = remove the custom cover (back to embedded / cover.jpg). wholeAlbum - the same for every track of the album
+data class CoverEdit(
+    val uri: Uri?,
+    val wholeAlbum: Boolean,
+)
+
+// "Edit tags & cover": corrections stored in Room (track_overrides + custom artwork), the audio file is never touched.
 // original = tags from the file (shown as placeholders), current = what the app shows now (initial field values).
-// onSave(null) = no corrections left -> the row is deleted
+// onSave(override, tagsChanged, cover): tagsChanged false -> tags not written (no needless lyrics re-fetch),
+// cover null -> cover untouched. Reset = onSave(null, true, null): tag corrections deleted, cover kept.
+// albumSize - tracks with the same album + artist, for the "whole album" checkbox
 @Composable
 fun EditTagsDialog(
     original: Track,
     current: Track,
     hasOverride: Boolean,
-    onSave: (TrackOverrideEntity?) -> Unit,
-    onDismiss: () -> Unit
+    albumSize: Int,
+    onSave: (TrackOverrideEntity?, Boolean, CoverEdit?) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    // rememberSaveable: typed text survives Activity recreation (dark mode switch etc.)
+    // rememberSaveable: typed text and cover choices survive Activity recreation (dark mode switch etc.)
     var title by rememberSaveable { mutableStateOf(current.title) }
     var artist by rememberSaveable { mutableStateOf(current.artist ?: "") }
     var album by rememberSaveable { mutableStateOf(current.album ?: "") }
+    // Cover state: picked image (not saved yet), ✕ pressed, "whole album" checkbox. Uri is Parcelable -> saveable
+    var pickedUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var removeCover by rememberSaveable { mutableStateOf(false) }
+    var applyToAlbum by rememberSaveable { mutableStateOf(false) }
+
+    // System Photo Picker: no permission needed, the app gets temporary read access to the picked image only.
+    // Enough for us: the image is copied into app storage on Save. uri null = picker closed without a choice
+    val pickImage = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            pickedUri = uri
+            removeCover = false
+        }
+    }
+
+    // Thumbnail shows what Save would give: picked image, or after ✕ the file's own art, or the current cover
+    val previewModel: Any = pickedUri ?: if (removeCover) TrackArtwork(current.uri) else current.artworkModel()
+    // ✕ only when there is something to remove: a picked image or a saved custom cover
+    val showClearCover = pickedUri != null || (current.customArtwork != null && !removeCover)
+    val hasCoverChange = pickedUri != null || removeCover
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit tags") },
+        title = { Text("Edit tags & cover") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Cover row: thumbnail with ✕ in the corner, "From phone" button. MusicBrainz button comes in stage D
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        ArtworkThumb(
+                            model = previewModel,
+                            size = 72.dp,
+                        )
+                        if (showClearCover) {
+                            IconButton(
+                                onClick = {
+                                    pickedUri = null
+                                    removeCover = current.customArtwork != null
+                                },
+                                // Round semi-transparent backing keeps the ✕ visible on any cover
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(24.dp)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), CircleShape),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = "Remove cover",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            pickImage.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_folder_open),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        // Standard gap between a button's icon and its text
+                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                        Text("From phone")
+                    }
+                }
+
+                // Only with a pending cover change and an album of more than one track.
+                // clickable on the whole Row: tapping the text toggles the checkbox too
+                if (hasCoverChange && albumSize > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { applyToAlbum = !applyToAlbum },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = applyToAlbum,
+                            onCheckedChange = { applyToAlbum = it },
+                        )
+                        Text(
+                            text = "Apply to whole album ($albumSize tracks)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+
                 // label - floating name of the field; placeholder - shown only while the field is empty,
                 // and an empty field means "use the file tag", so it shows exactly that tag
                 OutlinedTextField(
@@ -48,7 +167,7 @@ fun EditTagsDialog(
                     singleLine = true,
                     label = { Text("Title") },
                     placeholder = { Text(original.title) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = artist,
@@ -56,7 +175,7 @@ fun EditTagsDialog(
                     singleLine = true,
                     label = { Text("Artist") },
                     placeholder = { Text(original.artist ?: "") },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = album,
@@ -64,7 +183,7 @@ fun EditTagsDialog(
                     singleLine = true,
                     label = { Text("Album") },
                     placeholder = { Text(original.album ?: "") },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
@@ -72,16 +191,23 @@ fun EditTagsDialog(
             TextButton(
                 onClick = {
                     val override = buildOverride(original, title, artist, album)
-                    // Nothing changed compared to what is shown -> just close: no write, no lyrics re-fetch
+                    // Nothing changed compared to what is shown -> no tag write, no lyrics re-fetch
                     val unchanged = (override?.title ?: original.title) == current.title &&
                             (override?.artist ?: original.artist) == current.artist &&
                             (override?.album ?: original.album) == current.album
-                    if (unchanged) {
+                    val tagsChanged = !unchanged
+                    // Pending cover change -> CoverEdit; nothing touched -> null
+                    val cover = when {
+                        pickedUri != null -> CoverEdit(pickedUri, applyToAlbum)
+                        removeCover -> CoverEdit(null, applyToAlbum)
+                        else -> null
+                    }
+                    if (!tagsChanged && cover == null) {
                         onDismiss()
                         return@TextButton
                     }
-                    onSave(override)
-                }
+                    onSave(override, tagsChanged, cover)
+                },
             ) {
                 Text("Save")
             }
@@ -91,8 +217,8 @@ fun EditTagsDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
-                    onClick = { onSave(null) },
-                    enabled = hasOverride
+                    onClick = { onSave(null, true, null) },
+                    enabled = hasOverride,
                 ) {
                     Text("Reset")
                 }
@@ -100,6 +226,6 @@ fun EditTagsDialog(
                     Text("Cancel")
                 }
             }
-        }
+        },
     )
 }
