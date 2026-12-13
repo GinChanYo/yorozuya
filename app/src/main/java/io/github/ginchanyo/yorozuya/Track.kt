@@ -26,6 +26,8 @@ fun Track.toMediaItem(): MediaItem {
         .setTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
+        // The audio file itself, not an image: TrackBitmapLoader turns it into embedded art or cover.jpg
+        .setArtworkUri(uri)
         .build()
     return MediaItem.Builder()
         .setUri(uri)

@@ -16,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -38,6 +39,7 @@ import kotlinx.coroutines.launch
 class PlaybackService : MediaSessionService() {
     // lateinit - promise to compiler that value will exist, but not now, later in onCreate
     private lateinit var prefs: SharedPreferences
+    private lateinit var bitmapLoader: TrackBitmapLoader
 
     // companion object - analog to "static" from C#
     companion object {
@@ -243,6 +245,9 @@ class PlaybackService : MediaSessionService() {
             .setDisplayName("Close")
             .setSessionCommand(stopCommand)
             .build()
+
+        bitmapLoader = TrackBitmapLoader(this)
+
         mediaSession = MediaSession.Builder(this, exoPlayer)
             // Callback decides which commands controllers may use and handles custom ones
             .setCallback(CallBack())
@@ -250,6 +255,8 @@ class PlaybackService : MediaSessionService() {
             .setMediaButtonPreferences(ImmutableList.of(stopButton))
             // What opens when user taps the notification
             .setSessionActivity(pendingIntent)
+            // Cache recent artwork so notification updates don't re-decode thumbnails repeatedly
+            .setBitmapLoader(CacheBitmapLoader(bitmapLoader))
             .build()
 
         // SharedPreferences - small key-value storage in a private XML file; MODE_PRIVATE - only our app can read it
@@ -386,6 +393,7 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
+        bitmapLoader.release()
         super.onDestroy()
     }
 }
