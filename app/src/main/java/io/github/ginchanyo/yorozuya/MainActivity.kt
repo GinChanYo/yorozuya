@@ -142,10 +142,17 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // User tag corrections; the Flow emits a new list on every change of the table
     val trackOverrideDao = remember { YorozuyaDatabase.get(context).trackOverrideDao() }
     val overrides by remember { trackOverrideDao.observeAll() }.collectAsState(initial = emptyList())
+    // User-picked covers, same pattern
+    val customArtworkDao = remember { YorozuyaDatabase.get(context).customArtworkDao() }
+    val customArtwork by remember { customArtworkDao.observeAll() }.collectAsState(initial = emptyList())
 
-    // Library with the corrections applied. Everything below reads this, so lists, Now, LRCLIB and new queues
-    // get the corrected tags for free. No corrections -> the same list object, nothing downstream recomputes
-    val allTracks = remember(rawTracks, overrides) { rawTracks.withOverrides(overrides) }
+    // Library with the corrections and custom covers applied. Everything below reads this, so lists, Now, LRCLIB
+    // and new queues get them for free. Nothing to apply -> the same list object, nothing downstream recomputes
+    val allTracks = remember(rawTracks, overrides, customArtwork) {
+        rawTracks
+            .withOverrides(overrides)
+            .withCustomArtwork(customArtwork, ArtworkStorage.dir(context))
+    }
 
     // Set once loadTracks has finished: an empty allTracks alone can't tell "still loading" from "no music"
     var libraryLoaded by remember { mutableStateOf(false) }

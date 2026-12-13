@@ -59,7 +59,7 @@ fun NowPlayingBar(
                 verticalAlignment = Alignment.CenterVertically
             )
             {
-                ArtworkThumb(uri = track.uri, size = 36.dp)
+                ArtworkThumb(track = track, size = 36.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 // weight(1f) - take all width left after other children (the button), pushing button to the right edge.
                 // Available only inside Row/Column scope, same idea as align in Box

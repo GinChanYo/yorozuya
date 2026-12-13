@@ -1,6 +1,5 @@
 package io.github.ginchanyo.yorozuya
 
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,14 +33,16 @@ import kotlinx.coroutines.withContext
 // Full cover for the Now screen as a plain bitmap: drawn twice (square + blurred background) and fed to Palette,
 // so AsyncImage doesn't fit here. null while loading or when there is no cover
 @Composable
-fun rememberArtwork(uri: Uri, sizePx: Int = 512): ImageBitmap? {
+fun rememberArtwork(track: Track, sizePx: Int = 512): ImageBitmap? {
     val context = LocalContext.current
+    // Key is the model, not the whole track: a tag edit doesn't reload the cover, a new custom cover does
+    val model = track.artworkModel()
     // produceState - bridge between async work and Compose. Coroutine launches inside and everything that is
-    // assigned to value, becomes state that screen observes. null at first, then image. Key uri like in
-    // LaunchedEffect: track changed, loading restarted
-    return produceState<ImageBitmap?>(initialValue = null, uri) {
+    // assigned to value, becomes state that screen observes. null at first, then image. Key model like in
+    // LaunchedEffect: track or its cover changed, loading restarted
+    return produceState<ImageBitmap?>(initialValue = null, model) {
         val request = ImageRequest.Builder(context)
-            .data(TrackArtwork(uri))
+            .data(model)
             // Explicit size: execute() runs outside layout, Coil has no constraints to take it from
             .size(sizePx)
             // Software bitmap: Palette reads pixels, a hardware bitmap (GPU memory) can't be read
@@ -58,7 +59,7 @@ fun rememberArtwork(uri: Uri, sizePx: Int = 512): ImageBitmap? {
 // size - how big it is on screen (dp). Decoded size isn't passed: Coil takes it from the layout constraints
 @Composable
 fun ArtworkThumb(
-    uri: Uri,
+    track: Track,
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -77,7 +78,7 @@ fun ArtworkThumb(
         // contentDescription = null - decorative image, screen readers skip it (title is read instead).
         // ContentScale.Crop - fill the box, trim what doesn't fit, keep proportions
         AsyncImage(
-            model = TrackArtwork(uri),
+            model = track.artworkModel(),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

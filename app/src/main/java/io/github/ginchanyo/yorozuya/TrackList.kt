@@ -79,7 +79,7 @@ fun TrackRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ){
-        ArtworkThumb(uri = track.uri, size = 48.dp)
+        ArtworkThumb(track = track, size = 48.dp)
         Spacer(modifier = Modifier.width(12.dp))
         // weight(1f) - text column takes all width left after the artwork and spacer
         Column(modifier = Modifier.weight(1f)) {

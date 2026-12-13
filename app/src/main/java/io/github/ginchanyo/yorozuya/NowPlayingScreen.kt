@@ -82,7 +82,7 @@ fun NowPlayingScreen(
         return
     }
 
-    val artwork = rememberArtwork(track.uri)
+    val artwork = rememberArtwork(track)
     // takeIf - the artwork only in Color mode, null otherwise, so Palette doesn't walk the pixels for nothing
     val artworkColor = rememberArtworkColor(artwork.takeIf { background == NowBackground.COLOR } )
     // Smooth color change between tracks; Transparent (no artwork) fades out instead of jumping

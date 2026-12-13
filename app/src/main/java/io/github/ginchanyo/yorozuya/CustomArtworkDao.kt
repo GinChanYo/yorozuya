@@ -1,0 +1,25 @@
+package io.github.ginchanyo.yorozuya
+
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CustomArtworkDao {
+    // Every custom cover, emits again on each change (allTracks, the service)
+    @Query("SELECT * FROM custom_artwork")
+    fun observeAll(): Flow<List<CustomArtworkEntity>>
+
+    // A list: "Apply to whole album" writes a row per track at once; a single track is a list of one
+    @Upsert
+    suspend fun setAll(rows: List<CustomArtworkEntity>)
+
+    // ✕ on the thumbnail
+    @Query("DELETE FROM custom_artwork WHERE trackId = :trackId")
+    suspend fun remove(trackId: Long)
+
+    // How many tracks still use this file; 0 -> the file can be deleted
+    @Query("SELECT COUNT(*) FROM custom_artwork WHERE filename = :fileName")
+    suspend fun countByFile(fileName: String): Int
+}
