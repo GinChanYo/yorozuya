@@ -10,13 +10,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Request
-
-private val USER_AGENT = "Yorozuya/${BuildConfig.VERSION_NAME} ($REPO_URL)"
-
-// Created once on first access; OkHttpClient holds a connection pool, so one instance is shared app-wide.
-private val httpClient by lazy { OkHttpClient() }
 
 // Own parser: backupJson's settings are for the backup format, here only unknown keys matter
 private val lyricsJson = Json { ignoreUnknownKeys = true }
@@ -82,14 +75,6 @@ object LyricsCache {
     }
 }
 
-// Every LRCLIB request carries the app's User-Agent (LRCLIB asks clients to identify themselves)
-private fun lrcLibRequest(url: HttpUrl): Request {
-    return Request.Builder()
-        .url(url)
-        .header("User-Agent", USER_AGENT)
-        .build()
-}
-
 // Maps an LRCLIB track payload to a domain LyricsResult, treating blank lyrics as absent
 fun LrcLibResponse.toLyricsResult(): LyricsResult {
     val plain = plainLyrics?.takeIf { it.isNotBlank() }
@@ -105,7 +90,7 @@ fun LrcLibResponse.toLyricsResult(): LyricsResult {
 // No 404 branch: nothing found = 200 with "[]"
 private suspend fun runSearch(url: HttpUrl): LyricsSearchResult = withContext(Dispatchers.IO) {
     try {
-        httpClient.newCall(lrcLibRequest(url)).execute().use { response ->
+        httpClient.newCall(appRequest(url)).execute().use { response ->
             when {
                 !response.isSuccessful -> LyricsSearchResult.Error("HTTP ${response.code}")
                 else -> LyricsSearchResult.Success(parseSearchResponse(response.body.string()))
@@ -138,7 +123,7 @@ suspend fun fetchLyrics(track: Track): LyricsResult {
                 urlBuilder.addQueryParameter("album_name", track.album)
             }
 
-            val request = lrcLibRequest(urlBuilder.build())
+            val request = appRequest(urlBuilder.build())
 
             try {
                 // .use {} closes the Response body and returns the connection to the pool (like 'using' in C#).
