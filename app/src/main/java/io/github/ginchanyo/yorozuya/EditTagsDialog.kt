@@ -249,11 +249,13 @@ fun EditTagsDialog(
     )
 
     // Opens over this dialog. Searches what the fields say now (a just-corrected album included);
-    // blank album -> the title (for singles it is the album). The pick goes into the same pickedUri as a phone image:
+    // a blank album is no problem - the search falls back to the song (Song field). The pick goes into the same
+    // pickedUri as a phone image:
     // preview in the thumbnail, downloaded and saved on Save. 500px - enough for the Now screen
     if (showCoverSearch) {
         CoverSearchDialog(
-            initialAlbum = album.ifBlank { title },
+            initialAlbum = album,
+            initialTitle = title,
             initialArtist = artist,
             onPick = { candidate ->
                 pickedUri = coverArtUrl(candidate.mbid, 500).toUri()

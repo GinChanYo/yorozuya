@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Unit tests for the MusicBrainz release-group search helpers (no network)
+// Unit tests for the MusicBrainz search helpers: release-group and recording parsing, query building (no network)
 class MusicBrainzTest {
     @Test
     fun `two release groups are parsed, missing optional fields become null`() {
@@ -49,13 +49,13 @@ class MusicBrainzTest {
         fun c(id: String, score: Int) = CoverCandidate(id, "T", "A", null, null, score)
         val items = listOf(c("a", 95), c("b", 80), c("c", 100), c("d", 90), c("e", 99))
 
-        assertEquals(listOf("a", "c", "d"), pickAutoCandidates(items).map { it.mbid })
+        assertEquals(listOf("a", "c", "d"), pickAutoCandidates(items, CoverSearchStep.EXACT).map { it.mbid })
     }
 
     @Test
     fun `no confident candidates gives an empty list`() {
         val items = listOf(CoverCandidate("a", "T", "A", null, null, AUTO_COVER_MIN_SCORE - 1))
-        assertTrue(pickAutoCandidates(items).isEmpty())
+        assertTrue(pickAutoCandidates(items, CoverSearchStep.LOOSE).isEmpty())
     }
 
     @Test
@@ -118,5 +118,217 @@ class MusicBrainzTest {
             "https://coverartarchive.org/release-group/abc/front-250",
             coverArtUrl("abc", 250)
         )
+    }
+
+    @Test
+    fun `a song-step candidate is never saved automatically`() {
+        // Score 100 is the recording's, not the album's: the song may sit on a compilation
+        val items = listOf(CoverCandidate("a", "T", "A", null, null, 100))
+        assertTrue(pickAutoCandidates(items, CoverSearchStep.SONG).isEmpty())
+    }
+
+    @Test
+    fun `loose query drops punctuation and keeps every word`() {
+        assertEquals(
+            """releasegroup:(OK Computer OKNOTOK 1997) AND artist:"Radiohead"""",
+            buildLooseReleaseGroupQuery("OK Computer: OKNOTOK (1997)", "Radiohead")
+        )
+    }
+
+    @Test
+    fun `loose query keeps non-latin words`() {
+        // Han, hiragana and katakana are all \p{L}, so the title stays one token
+        assertEquals(
+            "releasegroup:(残響のテロル)",
+            buildLooseReleaseGroupQuery("残響のテロル", "  ")
+        )
+    }
+
+    @Test
+    fun `an album without letters or digits has no loose query`() {
+        assertNull(buildLooseReleaseGroupQuery("??? - ???", "Radiohead"))
+        assertNull(buildLooseReleaseGroupQuery("", null))
+    }
+
+    @Test
+    fun `recording query with and without an artist`() {
+        assertEquals(
+            """recording:"Paranoid Android" AND artist:"Radiohead"""",
+            buildRecordingQuery("Paranoid Android", "Radiohead")
+        )
+        assertEquals("""recording:"Intro"""", buildRecordingQuery("Intro", " "))
+    }
+
+    @Test
+    fun `recording search keeps one candidate per release group, scored by the recording`() {
+        val body = """
+            {
+              "recordings": [
+                {
+                  "score": 100,
+                  "title": "Paranoid Android",
+                  "releases": [
+                    {
+                      "id": "rel-1",
+                      "release-group": {
+                        "id": "rg-1",
+                        "title": "OK Computer",
+                        "primary-type": "Album",
+                        "first-release-date": "1997-05-21",
+                        "artist-credit": [ { "name": "Radiohead" } ]
+                      }
+                    },
+                    {
+                      "id": "rel-2",
+                      "release-group": {
+                        "id": "rg-1",
+                        "title": "OK Computer",
+                        "artist-credit": [ { "name": "Radiohead" } ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "score": 78,
+                  "title": "Paranoid Android (live)",
+                  "releases": [
+                    {
+                      "id": "rel-3",
+                      "release-group": {
+                        "id": "rg-1",
+                        "title": "OK Computer",
+                        "artist-credit": [ { "name": "Radiohead" } ]
+                      }
+                    },
+                    {
+                      "id": "rel-4",
+                      "release-group": {
+                        "id": "rg-2",
+                        "title": "Best Of",
+                        "primary-type": "Compilation",
+                        "artist-credit": [ { "name": "Radiohead" } ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = parseRecordingReleaseGroups(body)
+
+        // Editions of the same album collapse into one candidate, the first (best-scoring) one wins
+        assertEquals(listOf("rg-1", "rg-2"), result.map { it.mbid })
+        assertEquals(
+            CoverCandidate("rg-1", "OK Computer", "Radiohead", "1997", "Album", 100),
+            result[0]
+        )
+        // Score comes from the recording: a release-group inside a release carries none
+        assertEquals(78, result[1].score)
+    }
+
+    @Test
+    fun `releases without a release group and empty results are skipped`() {
+        assertTrue(parseRecordingReleaseGroups("""{"recordings": [{"score": 90, "releases": [{"id": "r1"}]}]}""").isEmpty())
+        assertTrue(parseRecordingReleaseGroups("""{"recordings": []}""").isEmpty())
+    }
+
+    @Test
+    fun `recording search returns at most twelve candidates`() {
+        // One recording on 15 different albums - the grid must not grow without bound
+        val releases = (1..15).joinToString(",") { i ->
+            """{"release-group": {"id": "rg-$i", "title": "Album $i"}}"""
+        }
+        val body = """{"recordings": [{"score": 95, "releases": [$releases]}]}"""
+
+        assertEquals(12, parseRecordingReleaseGroups(body).size)
+    }
+
+    @Test
+    fun `an artist query also looks at aliases and sort names`() {
+        // MusicBrainz keeps the primary name in its original script, latin forms live as aliases / sort-name
+        assertEquals(
+            """(artist:"Anri" OR alias:"Anri" OR sortname:"Anri")""",
+            buildArtistQuery("Anri")
+        )
+    }
+
+    @Test
+    fun `an artist query escapes every clause`() {
+        val expected = """(artist:"A\"B" OR alias:"A\"B" OR sortname:"A\"B")"""
+        assertEquals(expected, buildArtistQuery("""A"B"""))
+    }
+
+    @Test
+    fun `artists are parsed, missing optional fields fall back to defaults`() {
+        val body = """
+            {
+              "count": 2,
+              "artists": [
+                {
+                  "id": "2e178faf-fbe6-44b3-8339-1b13e8ecc754",
+                  "score": 99,
+                  "name": "杏里",
+                  "sort-name": "Anri",
+                  "country": "JP",
+                  "type": "Person",
+                  "disambiguation": "Japanese city pop singer-songwriter"
+                },
+                { "id": "id-2", "name": "ANRI" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = parseArtists(body)
+
+        assertEquals(
+            ArtistCandidate(
+                "2e178faf-fbe6-44b3-8339-1b13e8ecc754",
+                "杏里",
+                "Anri",
+                "Japanese city pop singer-songwriter",
+                "JP",
+                "Person",
+                99,
+            ),
+            result[0]
+        )
+        // A browse / search answer may omit everything but id and name
+        assertEquals(ArtistCandidate("id-2", "ANRI", "", "", null, null, 0), result[1])
+    }
+
+    @Test
+    fun `discography is newest first, undated albums last, ties by title`() {
+        fun c(title: String, year: String?) = CoverCandidate("mbid-$title", title, "A", year, null, 0)
+        val items = listOf(
+            c("Unknown", null),
+            c("Timely", "1983"),
+            c("Bi Ki Ni", "1983"),
+            c("Heaven Beach", "1982"),
+            c("Cat's Eye", "2023"),
+        )
+
+        assertEquals(
+            listOf("Cat's Eye", "Bi Ki Ni", "Timely", "Heaven Beach", "Unknown"),
+            sortDiscography(items).map { it.title }
+        )
+    }
+
+    @Test
+    fun `a browsed discography is never saved automatically`() {
+        // Browse answers carry no score at all, so a perfect-looking 100 must not slip through either
+        val items = listOf(CoverCandidate("a", "T", "A", null, null, 100))
+        assertTrue(pickAutoCandidates(items, CoverSearchStep.ARTIST).isEmpty())
+    }
+
+    @Test
+    fun `a discography filter keeps one primary type, ALL keeps untyped releases too`() {
+        fun c(title: String, type: String?) = CoverCandidate("mbid-$title", title, "A", null, type, 0)
+        val items = listOf(c("LP", "Album"), c("45", "Single"), c("Mini", "EP"), c("Live", null))
+
+        assertEquals(items, items.filterByType(ReleaseTypeFilter.ALL))
+        assertEquals(listOf("LP"), items.filterByType(ReleaseTypeFilter.ALBUM).map { it.title })
+        assertEquals(listOf("45"), items.filterByType(ReleaseTypeFilter.SINGLE).map { it.title })
+        assertEquals(listOf("Mini"), items.filterByType(ReleaseTypeFilter.EP).map { it.title })
     }
 }

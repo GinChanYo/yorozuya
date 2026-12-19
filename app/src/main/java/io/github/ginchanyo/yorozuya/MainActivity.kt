@@ -443,16 +443,18 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 val parts = mutableListOf<String>()
 
                 if (track.customArtwork == null && !hasFileArtwork(context, track.uri)) {
-                    // Blank album -> the title (for singles it is the album)
-                    val query = buildReleaseGroupQuery(
-                        album = track.album?.takeIf { it.isNotBlank() } ?: track.title,
+                    // Blank album -> the title (for a single they are the same): only the album steps of the
+                    // chain auto-save, a match found by song name may sit on a compilation
+                    val r = searchCovers(
+                        album = track.album.orEmpty().ifBlank { track.title },
                         artist = track.artist,
+                        title = track.title,
                     )
-                    when (val r = searchCovers(query)) {
+                    when (r) {
                         is CoverSearchResult.Error -> parts += r.message
                         is CoverSearchResult.Success -> {
                             var saved = false
-                            for (c in pickAutoCandidates(r.items)) {
+                            for (c in pickAutoCandidates(r.items, r.step)) {
                                 try {
                                     val name = ArtworkStorage.save(context, coverArtUrl(c.mbid, 500).toUri())
                                     customArtworkDao.setAll(listOf(CustomArtworkEntity(track.id, name)))
