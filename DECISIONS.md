@@ -47,7 +47,7 @@ Bad metadata is fixed by writing to Room (track ID + corrected fields) rather th
 0. Picked by the user (from the phone or from MusicBrainz) — wins over everything; see "Custom covers"
 1. Embedded in the file — done in 0.1 via `ContentResolver.loadThumbnail(uri, Size, null)` instead of `MediaMetadataRetriever.embeddedPicture`: it reads the same embedded picture, but decodes it straight to the requested size (128px for a list row instead of the full cover), and needs no retriever object to open and release
 2. `cover.jpg` / `folder.jpg` in the same folder — **free**: `loadThumbnail` asks MediaProvider, which falls back to images in the track's folder (checked on the device 2026-12-13). Folder = album, so every coverless track of the folder gets it; a flat mixed folder is solved by picking covers by hand
-3. Network (MusicBrainz → release group → Cover Art Archive) — **only on request** (the dialog or "Fetch all"), never in the background: MusicBrainz allows 1 request per second, a library of 1000 songs would be 1000 requests
+3. Network (MusicBrainz → release group → Cover Art Archive) — **only on request** (the dialog or "Fetch all"), never in the background: MusicBrainz allows 1 request per second, a library of 1000 songs would be 1000 requests. How the album is found there: see "Cover search: a chain of queries, then the artist's discography"
 
 The order is one line, `Track.artworkModel() = customArtwork ?: TrackArtwork(uri)`. MusicBrainz requires a meaningful User-Agent with the app name and repository link.
 
@@ -62,6 +62,18 @@ ExoPlayer extracts only the embedded picture for the notification. `artworkUri` 
 ### Custom covers: copied into app storage
 
 A picked image (a phone photo or a Cover Art Archive download) is **copied** into `filesDir/artwork` under a random UUID name; table `custom_artwork(trackId, filename)` keeps only the name (paths differ after a reinstall). A copy needs no persistable permission, works offline and survives the original being moved. The random name lets an album share one file ("Apply to whole album") and gives every pick a new path, so Coil's cache never serves the previous picture; a file is deleted once no row points to it. Applied on Save together with the tags; ✕ removes the custom cover.
+
+### Cover search: a chain of queries, then the artist's discography
+
+An exact Lucene phrase over the album tag fails more often than it works: one extra word ("Deluxe"), a typo, or an empty tag, and nothing comes back. Worse, MusicBrainz keeps an artist's primary name in its original script and the latin form only as an alias, so `artist:"Anri"` finds nothing while 杏里 sits right there — and release-group search has no `alias` field to fix that with. So the dialog has two ways in: a chain of queries (exact album → loose album words → by song name, stopping at the first that returns anything) and, when the tags are hopeless, the artist's whole discography in one browse request. The artist list is always shown for picking and never resolved automatically: the top score may be another entity entirely (a Synthesizer V character above the singer). Every result carries a label saying which step produced it, and automatic saving ("Fetch all") is allowed only from the album steps, where a high score really means that album.
+
+### MusicBrainz traffic: one gate, one request per second, retries on 503
+
+Every request goes through `mbGet` under a `Mutex`. The limit belongs to the service, not to a feature, so one queue for the whole app is easier to reason about than throttling each caller — and a chain of three steps spaces itself out for free. A 503 "server is currently busy" is random load shedding rather than a block (about half the requests on a bad evening), so the gate retries twice, 1.5 s apart, before giving up; because the retries happen inside the lock, they cannot break the rule either. On top of that the UI freezes its Search button for 5 seconds and caches successful answers for the life of the dialog, so exploring costs no extra traffic.
+
+### Cover thumbnails: a question of parallelism, not bandwidth
+
+Cover Art Archive serves one 250px thumbnail (14–34 KB) over three hosts in 5–19 seconds; the bytes are nothing, the waiting is everything. The real cap was ours: Coil fetches through OkHttp's async path, and OkHttp allows 5 concurrent requests per host by default, while every thumbnail's first hop goes to the same host. The shared client allows 15 and keeps 16 idle connections, which fills a screen in one wave. A cell shows a spinner while loading and a cross when there is no image — a "no cover" 404 arrives in 0.4 s, so "missing" and "slow" must not look alike.
 
 ### Online sources: only open ones without keys
 
@@ -301,14 +313,16 @@ Everything about fetching what a file lacks and remembering it.
 * ✅ Room override table, "Edit tags" from Now and the long-press menu, notification follows, corrections in the backup (see "Override table instead of rewriting tags") (2026-12-13)
 * ✅ Coil 3 for loading and caching artwork (see "Coil with our own Fetcher") (2026-12-13)
 * ✅ `cover.jpg` / `folder.jpg` fallback — comes from MediaProvider, also in the notification (see "Album art search order", "Notification artwork: own `BitmapLoader`") (2026-12-13)
-* ✅ Online cover art: MusicBrainz → Cover Art Archive, "Find cover" in Edit tags & cover (2026-12-13; search results not seen on the device yet — MusicBrainz search was down)
+* ✅ Online cover art: MusicBrainz → Cover Art Archive, "Find cover" in Edit tags & cover (2026-12-13, device-tested 2026-12-19)
 * ✅ "Fetch all" button on the "Now" tab: missing cover and lyrics for the current track in one tap (IDEAS #15) (see the decision about "Fetch all" above) (2026-12-13)
 * Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16) — design accepted: table with the tags it was fetched with, NotFound retried after 30 days, Settings → "Clear lyrics cache"
 * Custom covers in the backup
+* Extra tags in a "Track info" window (long press): album artist and genre from MediaStore, release date / country / label / type from MusicBrainz, all overridable like the title — design accepted 2026-12-20
 * ✅ Revisit `NotFound` caching together with the override table: a tag edit drops the track's cache entry and re-fetches (2026-12-13)
 
 ### Done beyond the plan
 
+* ✅ Reliable cover search: query chain, artist discography browsing, 503 retries, a cooldown and caches, three times faster thumbnails (see "Cover search…", "MusicBrainz traffic…", "Cover thumbnails…") (2026-12-20)
 * ✅ Custom covers: picked from the phone or MusicBrainz, whole album at once, notification follows (see "Custom covers: copied into app storage") (2026-12-13)
 * ✅ LRCLIB fallback search when the exact lookup finds nothing; tags from a picked search result on confirmation (see "LRCLIB: exact lookup first, fuzzy search as a fallback") (2026-12-13)
 * ✅ Lyrics folder chosen once in Settings: `.lrc` export overwrites `song.lrc` instead of creating `song (1).lrc` (see "Lyrics folder: chosen once, export overwrites") (2026-12-12)
@@ -324,6 +338,8 @@ Everything about fetching what a file lacks and remembering it.
 
 ## Version 0.6 — managing the music
 
+* Delete a song from the device (steps given 2026-12-20): the system's own `createDeleteRequest` dialog does the asking, we clean up our rows, the artwork file, the queue and the service's `originalOrder`
+* Write corrections into the audio file itself — tags **and** the embedded cover — behind an explicit "Write to file" button, never automatically: the override table stays the source of truth and is always reversible, while a file write is not. Needs a TagLib wrapper that takes a file descriptor (scoped storage gives no path) plus a `createWriteRequest` consent and a rescan afterwards. Updating MediaStore columns alone is not enough: a media rescan reverts them from the file's tags, and there is no artwork column to write at all
 * More queue filtering methods (IDEAS #1)
 * Play a folder as its own queue (IDEAS #3)
 * Customizable navigation bar (IDEAS #9)

@@ -1815,3 +1815,54 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - Custom covers aren't in the backup; rows/files of tracks deleted from the library stay.
 - `ArtworkStorage.save` copies a picked photo whole, no downscaling.
 - Next: offline LRCLIB lyrics (design accepted: table with the tags it was fetched with, NotFound retried after 30 days, Settings → "Clear lyrics cache").
+
+## 2026-12-19 — Reliable cover search: query chain, artist discography, 503 retry
+
+### Added: fallback chain in `searchCovers`
+- `searchCovers(album, artist, title)` now tries three steps and stops at the first non-empty one: exact `releasegroup:"…" AND artist:"…"` → loose `releasegroup:(w1 w2) AND artist:"…"` → `/ws/2/recording?query=recording:"…" AND artist:"…"`, whose releases give their release groups (`distinctBy(mbid).take(12)`).
+- The loose step splits the album on `[^\p{L}\p{N}]+` instead of escaping Lucene's special characters: outside a quoted phrase there are a dozen of them, and tokens of letters/digits need none. `\p{L}`/`\p{N}` are Unicode classes, so Japanese titles stay one token. Noise is cut by `SEARCH_MIN_SCORE = 50`.
+- `CoverSearchResult.Success(items, step)` + `enum CoverSearchStep(label)`; the label goes above the grid ("Exact album match" / "Loose album match" / "Found by song" / "Artist discography"), so it is visible how far the search had to stretch.
+- `pickAutoCandidates(items, step)` became an allowlist: only EXACT and LOOSE may be saved automatically by "Fetch all". A match found by song name can sit on a compilation, and a browsed discography has no score at all.
+- Both call sites lost the `album.ifBlank { title }` hack; "Fetch all" keeps it deliberately (for a single the title *is* the album, and only the album steps auto-save).
+
+### Added: one gate for all MusicBrainz traffic, with retries
+- `mbSend(url)` is one attempt: waits out the rest of `MB_MIN_INTERVAL_MS`, returns `null` only on 503, throws on anything else. `mbGet(url)` runs up to three attempts 1.5 s apart inside `mbLimiter.withLock`.
+- A `Mutex` (a suspending lock, not a blocked thread) keeps the 1 req/s rule for the whole app — the chain's steps, "Fetch all", artist search, discography — and keeps one request's retries together. `withLock`, `repeat` and `let` are all inline, so `return@withLock` out of the loop is allowed. `SystemClock.elapsedRealtime()` is monotonic; `currentTimeMillis` can jump backwards on a clock sync.
+- Why retry: 503 "server is currently busy" is random load shedding, not a block — measured about half of the requests on a bad evening, search and browse alike. Three attempts turn ~50% into ~87%.
+- `mbSafe(error, block)` holds the shared error handling: runs the block on IO and turns `IOException` / `SerializationException` into the caller's own `Error` type, with `error` passed as a constructor reference (`CoverSearchResult::Error`).
+
+### Added: Artist mode — find the artist, browse the discography
+- Why: MusicBrainz keeps an artist's primary name in its original script (杏里) and the latin form ("Anri") only as an **alias**, while `artist:"…"` matches the name field. A correctly typed latin name finds nothing and the app looks broken. Release-group search has no `alias` field at all, so no query chain can fix it.
+- `buildArtistQuery(name)` = `(artist:"X" OR alias:"X" OR sortname:"X")` (parentheses are mandatory: `OR` binds loosest), `searchArtists(name)` (a blank name never leaves the app), `ArtistCandidate(mbid, name, sortName, disambiguation, country, type, score)`, `parseArtists`.
+- `browseArtistReleaseGroups(mbid)`: a **browse** request `/ws/2/release-group?artist=<mbid>&inc=artist-credits&limit=100` — a relationship filter rather than a Lucene search; `inc` keeps the artist line in the cards; the answer uses the same `release-groups` key, so `parseReleaseGroups` is reused. Then pure `sortDiscography` (newest first, undated last).
+- The artist list is **always** shown and never auto-picked: searching "Anri" returns "ANRI Requiem", a Synthesizer V character, at score 100 — above the singer at 99.
+- Checked live: 杏里 has `release-group-count: 105` against a `BROWSE_LIMIT` of 100, so the grid says "First 100 releases only".
+
+### Changed: the dialog explains itself
+- Album / Artist segmented switch; a third "Song" field, so clearing the album searches by song alone. `SearchField`, `CoverResults`, `ArtistResults`, `ArtistRow` extracted; `CoverResults` is shared by search results and a discography.
+- `SEARCH_COOLDOWN_SEC = 5`: after a request the Search button shows "Search (5)" and counts down (`LaunchedEffect(cooldown)` restarts on every change — a ticking counter without a loop). The same guard sits inside the trigger, because the keyboard's Search action would bypass a disabled button.
+- Successful answers are cached for the life of the dialog (`Triple(album, artist, song)`, artists by name, discographies by mbid): a query already seen comes back instantly and skips the cooldown. Errors are never cached, so a hiccup doesn't stick.
+- `launchRequest { }` holds the bookkeeping every request shares; `loading = true` is set **before** `scope.launch`, since the body starts a frame later and two triggers in one frame would both pass the guard.
+- Manual `searchJob` cancellation dropped: nothing can start while a request runs.
+- 13 new unit tests (65 in total).
+
+## 2026-12-20 — Faster cover thumbnails, a friendlier grid, text limits on Now
+
+### Changed: three times more covers in flight
+- Measured first: one `front-250` thumbnail is 14–34 KB but takes 5–19 s. `coverartarchive.org` redirects in 0.4 s, `archive.org/download/…` redirects in 2.7 s, the file node answers in 1.7 s (sometimes 500s; one took 28 s). That is their latency, not our bandwidth — 5G changes nothing.
+- What *was* ours: Coil's OkHttp fetcher calls `Call.await()`, which is `enqueue`, so OkHttp's `Dispatcher` limits apply — and its default `maxRequestsPerHost = 5` capped the whole grid at five covers, because every thumbnail's first hop goes to the same host. The shared client is now built with `maxRequestsPerHost = 15` and `ConnectionPool(16, 5 min)` so the connections to those three hosts are reused instead of evicted after five. MusicBrainz is unaffected: its own rule is enforced by the mutex.
+- Coil 3.7 keeps a disk cache by default (`diskCacheLazy ?: lazy { singletonDiskCache() }`, checked in its sources), so coming back to an artist costs nothing.
+
+### Changed: a cell says what is happening
+- `ThumbState` (LOADING / LOADED / MISSING): a spinner while the request runs, `ic_close` when there is no image, the picture once it arrives; clickable only when loaded. A "no cover" 404 comes back in 0.4 s, so an artist with no art at all (Qwai) is obvious immediately instead of looking like a slow load — before this, both were an empty cell with "♪".
+- Type chips All / Album / Single / EP over a discography (`ReleaseTypeFilter` + pure `List<CoverCandidate>.filterByType`): filtering happens on the list already fetched, so switching costs no request and fewer cells ask Cover Art Archive at all. Kept across artists on purpose — whoever looks for singles keeps looking for singles.
+
+### Changed: long titles and tags on Now
+- `basicMarquee()` on the title, `maxLines = 1` + ellipsis on artist and album. A long artist used to wrap over several lines and push the playback controls out of thumb reach.
+
+### Known issues / next steps
+- Cover Art Archive latency is theirs; beyond parallelism and caching there is nothing left to tune.
+- Delete a song from the device: steps given 2026-12-20, not written yet (system `createDeleteRequest` dialog, our rows and the artwork file cleaned up, the track dropped from the queue *and* from the service's `originalOrder`).
+- "Track info" window by long press: album artist and genre from MediaStore, release date / country / label / type from MusicBrainz, all overridable. Design accepted 2026-12-20.
+- Writing corrections into the audio file itself (tags and embedded cover) deferred to 0.6 — see the decision in DECISIONS.md.
+- Offline LRCLIB lyrics still pending; it and the extra tags both want DB 7 → 8, whichever lands first.

@@ -226,6 +226,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `remember(id) { if (id == null) flowOf(null) else dao.observe(id) }.collectAsState(initial = null)` | Observe a row of the current item: the key gives a new `Flow` when the item changes, `flowOf(null)` when there is none. |
 | `flow.first { cond }` | Suspend until the flow emits a matching value, return it. |
 | `combine(flowA, flowB) { a, b -> a to b }` | One `Flow` that emits whenever either emits, with the latest of both (Rx `CombineLatest`). |
+| `Mutex()` + `mutex.withLock { }` | Suspending lock: callers queue instead of blocking a thread (C# `SemaphoreSlim(1).WaitAsync()`, not `lock`). Used as one gate for all MusicBrainz requests, so a rate limit holds app-wide. |
+| `return@withLock x` from inside `repeat { }` | A non-local return through several lambdas works because `withLock`, `repeat` and `let` are all `inline` — their bodies are compiled into the calling function. Impossible with a non-inline lambda. |
 | `CancellationException` | Thrown inside a coroutine when it is cancelled. A general `catch (e: Exception)` would swallow it: put `catch (e: CancellationException) { throw e }` before it. Catching only specific types (`IOException`, `SerializationException`) lets it pass by itself. |
 | (Media3) `Player.Listener.onEvents(player, events)` | Called once after every batch of player events (seek, track change, ready, pause); good place to refresh values that only change through events. |
 | (Media3) `onPlaybackStateChanged(state)` | `STATE_IDLE` → `BUFFERING` → `READY` → `ENDED`; not the same as playing/paused (`onIsPlayingChanged`). Change the player from inside a callback via `mainHandler.post { }`. |
@@ -414,6 +416,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `RoundedCornerShape(4.dp)` | Rounded rectangle shape. |
 | `blur(40.dp)` | Blur the element (GPU `RenderEffect`, API 31+; we have minSdk 33). `import androidx.compose.ui.draw.blur`. |
 | `alpha(0.5f)` | Opacity of the whole element, `0f`–`1f` (WPF `Opacity`). `import androidx.compose.ui.draw.alpha`. `f` = `Float`; `0.5` alone is a `Double`. |
+| `Modifier.basicMarquee()` | Scrolls text that doesn't fit back and forth instead of clipping it; for one prominent label (the Now title), not for list rows. |
 
 ## 8. Compose UI elements
 
@@ -468,6 +471,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `RadioButton(selected, onClick)` | One-of-many choice. |
 | `Switch(checked, onCheckedChange)` | On/off toggle. |
 | `SingleChoiceSegmentedButtonRow { SegmentedButton(selected, onClick, shape = SegmentedButtonDefaults.itemShape(i, n)) { } }` | Connected row of options, one selected. |
+| `FilterChip(selected, onClick, label)` | Standalone toggle chip; a row of them inside `Modifier.horizontalScroll(rememberScrollState())` never gets squeezed on a narrow screen. |
 | `HorizontalDivider()` | Horizontal line. |
 | `VerticalDivider(Modifier.height(40.dp))` | Vertical line; give it a height inside a `Row`. |
 | `OutlinedCard(modifier, border) { content }` | Card with an outline; content goes into the trailing lambda (without it the card is empty). `border = BorderStroke(2.dp, color)` or `CardDefaults.outlinedCardBorder()` (default). |
@@ -485,8 +489,8 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 ### Coil 3 (`io.coil-kt.coil3`, images)
 | Name | Meaning |
 |---|---|
-| `AsyncImage(model, contentDescription, contentScale, onSuccess = { }, modifier)` | Loads and draws `model` (File, Uri, URL, our `TrackArtwork`); draws nothing while loading / on error. Size comes from the layout. |
-| `setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).components { add(...) }.crossfade(true).build() }` | One app-wide loader (shared cache), set at the top of `setContent`. |
+| `AsyncImage(model, contentDescription, contentScale, onLoading/onSuccess/onError = { }, modifier)` | Loads and draws `model` (File, Uri, URL, our `TrackArtwork`); draws nothing while loading / on error, so the three callbacks are how a cell can show a spinner, a picture or a "missing" mark. Size comes from the layout. |
+| `setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).components { add(...) }.crossfade(true).build() }` | One app-wide loader (shared cache), set at the top of `setContent`. A disk cache is included by default (`diskCacheLazy ?: lazy { singletonDiskCache() }`), so network images survive a restart. |
 | `Fetcher` + `Fetcher.Factory<T>` | "How to get an image for data of type T"; Coil picks the factory by the model's type. `fetch()` runs off the main thread. |
 | `ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource)` | Fetcher's answer; `isSampled` = decoded smaller, so a small cached copy isn't served where a big one is needed. |
 | `Keyer<T>` | Memory cache key for a custom type; without one the type isn't memory-cached. |
@@ -546,6 +550,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Name | Meaning |
 |---|---|
 | `OkHttpClient()` | HTTP client; holds a thread and connection pool, so one per app (`by lazy`). |
+| `OkHttpClient.Builder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 15 })` | Default is **5 concurrent requests per host** — the cap on a grid of covers, since every thumbnail's first hop shares one host. Applies to async calls (`enqueue`) only; a blocking `execute()` is not limited. |
+| `.connectionPool(ConnectionPool(maxIdleConnections = 16, keepAliveDuration = 5, TimeUnit.MINUTES))` | How many idle connections survive for reuse (default 5): with several hosts in a redirect chain they would be evicted and each request would repeat the TLS handshake. |
+| `Call.await()` (Coil's fetcher) | Suspending wrapper around `enqueue`, so image loading goes through the `Dispatcher` and its per-host limit. |
 | `"https://x/api/get".toHttpUrl().newBuilder()` | URL builder (`import okhttp3.HttpUrl.Companion.toHttpUrl`). |
 | `.addQueryParameter(name, value)` | Adds `?name=value`, escaping spaces and `&` itself; never glue the string by hand. Optional parameter: keep the builder in a `val`, add inside `if`, `.build()` after. |
 | `Request.Builder().url(url).header("User-Agent", ua).build()` | Request description (GET by default). |
