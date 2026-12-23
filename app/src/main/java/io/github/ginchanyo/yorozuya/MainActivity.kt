@@ -278,9 +278,18 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     val onEditSave: (Long, TrackOverrideEntity?, Boolean, CoverEdit?) -> Unit = { id, entity, tagsChanged, cover ->
         scope.launch {
             if (tagsChanged) {
+                // Album artist and genre take no part in the LRCLIB search, so a change of only those must not
+                // throw cached lyrics away. withOverride on the raw track gives the tags as they will be after
+                // the write; null track (library still loading) -> play it safe and drop the cache
+                val before = tracksById[id]
+                val after = rawTracksById[id]?.withOverride(entity)
+                val lyricsTagsChanged = before == null || after == null ||
+                        after.title != before.title ||
+                        after.artist != before.artist ||
+                        after.album != before.album
                 // Before the write: a cached NotFound must be gone by the time the new tags reach the Now screen,
                 // so its lyrics restart (keys = tags) and search LRCLIB again
-                LyricsCache.remove(id)
+                if (lyricsTagsChanged) LyricsCache.remove(id)
                 if (entity == null) {
                     trackOverrideDao.remove(id)
                 } else {
@@ -724,7 +733,15 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     // (override row, lyrics cache dropped, the Flow spreads the new tags everywhere)
                     onApplyTags = { title, artist, album ->
                         rawTracksById[lyricsEditorTrack.id]?.let { original ->
-                            onEditSave(original.id, buildOverride(original, title, artist, album), true, null)
+                            val override = buildOverride(
+                                original = original,
+                                title = title,
+                                artist = artist,
+                                album = album,
+                                albumArtist = lyricsEditorTrack.albumArtist ?: "",
+                                genre = lyricsEditorTrack.genre ?: "",
+                            )
+                            onEditSave(original.id, override, true, null)
                             showMessage("Tags updated")
                         }
                     },

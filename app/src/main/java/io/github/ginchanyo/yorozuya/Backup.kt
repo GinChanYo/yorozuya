@@ -59,7 +59,9 @@ data class BackupOverride(
     val track: BackupTrackRef,
     val title: String? = null,
     val artist: String? = null,
-    val album: String? = null
+    val album: String? = null,
+    val albumArtist: String? = null,
+    val genre: String? = null
 )
 
 // Extension function: called like a method of Track - track.toRef().
@@ -102,7 +104,16 @@ suspend fun buildBackup(
         tracksById[entity.trackId]?.let { BackupOffset(it.toRef(), entity.offsetMs) }
     }
     val overrides = overrideDao.getAll().mapNotNull { entity ->
-        tracksById[entity.trackId]?.let { BackupOverride(it.toRef(), entity.title, entity.artist, entity.album) }
+        tracksById[entity.trackId]?.let {
+            BackupOverride(
+                track = it.toRef(),
+                title = entity.title,
+                artist = entity.artist,
+                album = entity.album,
+                albumArtist = entity.albumArtist,
+                genre = entity.genre
+            )
+        }
     }
     return BackupFile(favorites = favorites, playlists = playlists, lyrics = lyrics, offsets = offsets, overrides = overrides)
 }
@@ -229,7 +240,9 @@ suspend fun restoreBackup(
                 trackId = track.id,
                 title = entry.title,
                 artist = entry.artist,
-                album = entry.album
+                album = entry.album,
+                albumArtist = entry.albumArtist,
+                genre = entry.genre
             )
         )
         // Tags really changed: drop lyrics cached under the old ones, so Now searches LRCLIB again.

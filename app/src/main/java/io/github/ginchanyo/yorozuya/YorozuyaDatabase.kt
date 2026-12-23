@@ -18,20 +18,22 @@ import kotlinx.coroutines.Dispatchers
         TrackOverrideEntity::class,
         CustomArtworkEntity::class
     ],
-    version = 7,
+    version = 8,
     // Whole upgrade chain: an installation on any older version is migrated step by step.
     // 2->3: position column in favorites (for reordering)
     // 3->4: lyrics_offsets table
     // 4->5: user_lyrics table
     // 5->6: track_overrides table
     // 6->7: custom_artwork table
+    // 7->8: albumArtist + genre columns in track_overrides
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
-        AutoMigration(from = 6, to = 7)
+        AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 7, to = 8)
     ]
 )
 abstract class YorozuyaDatabase : RoomDatabase(){

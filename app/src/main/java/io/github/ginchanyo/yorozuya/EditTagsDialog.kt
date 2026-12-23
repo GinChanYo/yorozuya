@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -60,6 +62,13 @@ fun EditTagsDialog(
     var title by rememberSaveable { mutableStateOf(current.title) }
     var artist by rememberSaveable { mutableStateOf(current.artist ?: "") }
     var album by rememberSaveable { mutableStateOf(current.album ?: "") }
+    var albumArtist by rememberSaveable { mutableStateOf(current.albumArtist ?: "") }
+    var genre by rememberSaveable { mutableStateOf(current.genre ?: "") }
+    // Extra tags start collapsed, but open right away when this track already has a correction in them,
+    // so a saved value is never hidden behind a tap (a field differs from the file tag = there is an override)
+    var showMore by rememberSaveable {
+        mutableStateOf(current.albumArtist != original.albumArtist || current.genre != original.genre)
+    }
     // Cover state: picked image (not saved yet), ✕ pressed, "whole album" checkbox. Uri is Parcelable -> saveable
     var pickedUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var removeCover by rememberSaveable { mutableStateOf(false) }
@@ -89,7 +98,9 @@ fun EditTagsDialog(
         title = { Text("Edit tags & cover") },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Cover row: thumbnail with ✕ in the corner, stacked source buttons on the right
@@ -204,16 +215,41 @@ fun EditTagsDialog(
                     placeholder = { Text(original.album ?: "") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                TextButton(onClick = { showMore = !showMore }) {
+                    Text(if (showMore) "Hide extra tags" else "More tags")
+                }
+
+                if (showMore) {
+                    OutlinedTextField(
+                        value = albumArtist,
+                        onValueChange = { albumArtist = it },
+                        singleLine = true,
+                        label = { Text("Album artist") },
+                        placeholder = { Text(original.albumArtist ?: "") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = genre,
+                        onValueChange = { genre = it },
+                        singleLine = true,
+                        label = { Text("Genre") },
+                        placeholder = { Text(original.genre ?: "") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    val override = buildOverride(original, title, artist, album)
+                    val override = buildOverride(original, title, artist, album, albumArtist, genre)
                     // Nothing changed compared to what is shown -> no tag write, no lyrics re-fetch
                     val unchanged = (override?.title ?: original.title) == current.title &&
                             (override?.artist ?: original.artist) == current.artist &&
-                            (override?.album ?: original.album) == current.album
+                            (override?.album ?: original.album) == current.album &&
+                            (override?.albumArtist ?: original.albumArtist) == current.albumArtist &&
+                            (override?.genre ?: original.genre) == current.genre
                     val tagsChanged = !unchanged
                     // Pending cover change -> CoverEdit; nothing touched -> null
                     val cover = when {

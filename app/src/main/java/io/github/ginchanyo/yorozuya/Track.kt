@@ -53,7 +53,9 @@ fun Track.withOverride(o: TrackOverrideEntity?): Track =
     else copy(
         title = o.title ?: title,
         artist = o.artist ?: artist,
-        album = o.album ?: album
+        album = o.album ?: album,
+        albumArtist = o.albumArtist ?: albumArtist,
+        genre = o.genre ?: genre,
     )
 
 // The whole library with user corrections applied; used by AppScaffold (allTracks) and PlaybackService (queue metadata).
