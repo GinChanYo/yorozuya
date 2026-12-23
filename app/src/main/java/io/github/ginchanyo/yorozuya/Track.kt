@@ -22,6 +22,9 @@ data class Track(
     // Cover picked by the user (copy in filesDir/artwork), null = none. Filled by withCustomArtwork, not by
     // loadTracks: the default keeps every other place that builds a Track unchanged
     val customArtwork: File? = null,
+    // Album-level artist and genre tags from MediaStore; defaulted to null so existing Track(...) call sites stay valid
+    val albumArtist: String? = null,
+    val genre: String? = null,
 )
 
 // Metadata is used by the media notification and external controllers (Bluetooth, lock screen);

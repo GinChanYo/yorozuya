@@ -24,6 +24,7 @@ fun TrackActionsDialog(
     onToggleFavorite: () -> Unit,
     onAddTo: (PlaylistEntity) -> Unit,
     onEditTags: () -> Unit,
+    onInfo: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -41,6 +42,7 @@ fun TrackActionsDialog(
                     )
                 }
                 item { ActionRow(text = "Edit tags & cover", onClick = onEditTags) }
+                item { ActionRow(text = "Track info", onClick = onInfo) }
                 if (playlists.isNotEmpty()) {
                     item { HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp)) }
                 }

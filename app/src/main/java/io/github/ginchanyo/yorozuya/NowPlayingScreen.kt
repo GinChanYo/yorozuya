@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +73,7 @@ fun NowPlayingScreen(
     loadUserLyrics: suspend (Long) -> UserLyricsEntity?,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
+    onShowInfo: () -> Unit,
     background: NowBackground,
     // Fetch all: running flag (spinner), the action, and a counter bumped after it refreshed the lyrics cache
     fetching: Boolean,
@@ -264,7 +266,11 @@ fun NowPlayingScreen(
                         // aspectRatio(1f) - height = width
                         .aspectRatio(1f)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onToggleLyrics),
+                        // Tap toggles the lyrics, long press opens the "Track info" window
+                        .combinedClickable(
+                            onClick = onToggleLyrics,
+                            onLongClick = onShowInfo,
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (artwork != null) {

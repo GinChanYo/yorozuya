@@ -115,6 +115,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     var lyricsEditorTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
     // ID of the track in the "Edit tags" dialog; null = dialog closed (an id for the same reason as above)
     var editTagsTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // ID of the track shown in the "Track info" window; null = closed (an id, same reason as above)
+    var infoTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Hoisted so it survives leaving the Now tab / opening the editor
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     // Fetch all in progress: spinner instead of the button, no second run
@@ -769,6 +771,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     onOffsetChange = onLyricsOffsetChange,
                     onEditLyrics = { lyricsEditorTrackId = currentTrack?.id },
                     onEditTags = { editTagsTrackId = currentTrack?.id },
+                    onShowInfo = { infoTrackId = currentTrack?.id },
                     showLyrics = showLyrics,
                     onToggleLyrics = { showLyrics = !showLyrics },
                     loadUserLyrics = { id -> userLyricsDao.get(id) },
@@ -862,6 +865,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                         actionTrack = null
                         editTagsTrackId = track.id
                     },
+                    onInfo = {
+                        actionTrack = null
+                        infoTrackId = track.id
+                    },
                     onDelete = {
                         pendingDeleteId = track.id
                         actionTrack = null
@@ -886,6 +893,14 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     albumSize = allTracks.sameAlbum(currentTrackForEdit).size,
                     onSave = { o, changed, cover -> onEditSave(tagEditId, o, changed, cover) },
                     onDismiss = { editTagsTrackId = null },
+                )
+            }
+            // Read-only window with the file's tags; ?.let twice - the id may point at a track the library
+            // hasn't loaded back yet (activity recreated), then there is simply nothing to show
+            infoTrackId?.let { id -> tracksById[id] }?.let { track ->
+                TrackInfoDialog(
+                    track = track,
+                    onDismiss = { infoTrackId = null },
                 )
             }
         }

@@ -20,6 +20,8 @@ suspend fun loadTracks(context: Context): List<Track> {
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ARTIST,
+            MediaStore.Audio.Media.GENRE,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.RELATIVE_PATH,
             MediaStore.Audio.Media.DISPLAY_NAME
@@ -42,6 +44,8 @@ suspend fun loadTracks(context: Context): List<Track> {
                 val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val albumArtistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ARTIST)
+                val genreCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.GENRE)
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val fileNameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
 
@@ -59,6 +63,10 @@ suspend fun loadTracks(context: Context): List<Track> {
                         duration = cursor.getLong(durationCol),
                         relativePath = cursor.getString(pathCol) ?: "",
                         fileName = cursor.getString(fileNameCol) ?: "",
+                        albumArtist = cursor.getString(albumArtistCol)
+                            ?.takeIf { it.isNotBlank() && it != MediaStore.UNKNOWN_STRING },
+                        genre = cursor.getString(genreCol)
+                            ?.takeIf { it.isNotBlank() && it != MediaStore.UNKNOWN_STRING },
                     )
                 }
             }
