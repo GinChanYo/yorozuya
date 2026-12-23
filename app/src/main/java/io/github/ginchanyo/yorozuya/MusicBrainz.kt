@@ -107,6 +107,44 @@ private data class MbArtist(
     val score: Int = 0,
 )
 
+@Serializable
+private data class MbGenre(
+    val name: String,
+    val count: Int = 0,
+)
+
+@Serializable
+private data class MbReleaseGroupDetail(
+    @SerialName("primary-type")
+    val primaryType: String? = null,
+    @SerialName("first-release-date")
+    val firstReleaseDate: String? = null,
+    val genres: List<MbGenre> = emptyList(),
+)
+
+@Serializable
+private data class MbReleaseBrowseResponse(
+    val releases: List<MbReleaseFull> = emptyList(),
+)
+
+@Serializable
+private data class MbReleaseFull(
+    val date: String? = null,
+    val country: String? = null,
+    @SerialName("label-info")
+    val labelInfo: List<MbLabelInfo> = emptyList(),
+)
+
+@Serializable
+private data class MbLabelInfo(
+    val label: MbLabel? = null,
+)
+
+@Serializable
+private data class MbLabel(
+    val name: String? = null,
+)
+
 // One search result for the cover grid. year - first 4 chars of first-release-date; type - "Album", "Single", ...
 data class CoverCandidate(
     val mbid: String,
@@ -133,6 +171,19 @@ data class ArtistCandidate(
 sealed interface ArtistSearchResult {
     data class Success(val items: List<ArtistCandidate>) : ArtistSearchResult
     data class Error(val message: String) : ArtistSearchResult
+}
+
+data class ReleaseInfo(
+    val date: String?,
+    val country: String?,
+    val label: String?,
+    val primaryType: String?,
+    val genre: String?,
+)
+
+sealed interface ReleaseInfoResult {
+    data class Success(val info: ReleaseInfo) : ReleaseInfoResult
+    data class Error(val message: String) : ReleaseInfoResult
 }
 
 // Which step of the chain produced the results; the label goes above the grid, so the user sees
@@ -283,6 +334,21 @@ private fun browseReleaseGroupUrl(artistMbid: String): HttpUrl =
         .addQueryParameter("fmt", "json")
         .build()
 
+private fun releaseGroupDetailUrl(mbid: String): HttpUrl =
+    "https://musicbrainz.org/ws/2/release-group/$mbid".toHttpUrl().newBuilder()
+        .addQueryParameter("inc", "genres")
+        .addQueryParameter("fmt", "json")
+        .build()
+
+// inc=labels only exists on /ws/2/release, not on /ws/2/release-group
+private fun browseReleasesUrl(releaseGroupMbid: String): HttpUrl =
+    "https://musicbrainz.org/ws/2/release".toHttpUrl().newBuilder()
+        .addQueryParameter("release-group", releaseGroupMbid)
+        .addQueryParameter("inc", "labels")
+        .addQueryParameter("limit", BROWSE_LIMIT.toString())
+        .addQueryParameter("fmt", "json")
+        .build()
+
 // One attempt: waits out the rest of the 1 s interval, sends, and hands back the body.
 // null = 503, the only answer worth retrying; anything else fails for good.
 // elapsedRealtime - monotonic ms since boot; currentTimeMillis can jump backwards on a clock sync
@@ -391,4 +457,43 @@ suspend fun browseArtistReleaseGroups(artistMbid: String): CoverSearchResult =
         val body = mbGet(browseReleaseGroupUrl(artistMbid))
         val items = sortDiscography(parseReleaseGroups(body))
         CoverSearchResult.Success(items, CoverSearchStep.ARTIST)
+    }
+
+// Fetches release-group metadata (genres, type, first-release-date) and earliest edition details
+// (date, country, label) via two rate-limited MusicBrainz requests.
+suspend fun fetchReleaseInfo(mbid: String): ReleaseInfoResult =
+    mbSafe(error = ReleaseInfoResult::Error) {
+        val groupBody = mbGet(releaseGroupDetailUrl(mbid))
+        val group = mbJson.decodeFromString<MbReleaseGroupDetail>(groupBody)
+
+        val releasesBody = mbGet(browseReleasesUrl(mbid))
+        val releases = mbJson.decodeFromString<MbReleaseBrowseResponse>(releasesBody).releases
+
+        val earliest = releases
+            .sortedBy { it.date?.takeIf { d -> d.isNotBlank() } ?: "9999" }
+            .firstOrNull()
+
+        val topGenre = group.genres
+            .filter { it.name.isNotBlank() }
+            .maxByOrNull { it.count }
+            ?.name
+
+        val labelName = earliest
+            ?.labelInfo
+            ?.firstNotNullOfOrNull { it.label?.name?.takeIf { n -> n.isNotBlank() } }
+
+        val date = earliest?.date?.takeIf { it.isNotBlank() }
+            ?: group.firstReleaseDate?.takeIf { it.isNotBlank() }
+
+        val country = earliest?.country?.takeIf { it.isNotBlank() }
+
+        ReleaseInfoResult.Success(
+            ReleaseInfo(
+                date = date,
+                country = country,
+                label = labelName,
+                primaryType = group.primaryType?.takeIf { it.isNotBlank() },
+                genre = topGenre,
+            )
+        )
     }

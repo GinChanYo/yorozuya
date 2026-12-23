@@ -42,6 +42,7 @@ import androidx.core.net.toUri
 data class CoverEdit(
     val uri: Uri?,
     val wholeAlbum: Boolean,
+    val releaseGroupMbid: String? = null
 )
 
 // "Edit tags & cover": corrections stored in Room (track_overrides + custom artwork), the audio file is never touched.
@@ -69,6 +70,9 @@ fun EditTagsDialog(
     var showMore by rememberSaveable {
         mutableStateOf(current.albumArtist != original.albumArtist || current.genre != original.genre)
     }
+    // Release group the picked cover came from (MusicBrainz search only); travels in CoverEdit and is
+    // stored on Save, so "Fill from MusicBrainz" later needs no search of its own
+    var pickedMbid by rememberSaveable { mutableStateOf<String?>(null) }
     // Cover state: picked image (not saved yet), ✕ pressed, "whole album" checkbox. Uri is Parcelable -> saveable
     var pickedUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var removeCover by rememberSaveable { mutableStateOf(false) }
@@ -84,6 +88,9 @@ fun EditTagsDialog(
         if (uri != null) {
             pickedUri = uri
             removeCover = false
+            // An image from the phone says nothing about a release group: forget an mbid picked before it,
+            // or this cover would be stored together with someone else's release id
+            pickedMbid = null
         }
     }
 
@@ -253,7 +260,7 @@ fun EditTagsDialog(
                     val tagsChanged = !unchanged
                     // Pending cover change -> CoverEdit; nothing touched -> null
                     val cover = when {
-                        pickedUri != null -> CoverEdit(pickedUri, applyToAlbum)
+                        pickedUri != null -> CoverEdit(pickedUri, applyToAlbum, pickedMbid)
                         removeCover -> CoverEdit(null, applyToAlbum)
                         else -> null
                     }
@@ -295,6 +302,7 @@ fun EditTagsDialog(
             initialArtist = artist,
             onPick = { candidate ->
                 pickedUri = coverArtUrl(candidate.mbid, 500).toUri()
+                pickedMbid = candidate.mbid
                 removeCover = false
                 showCoverSearch = false
             },

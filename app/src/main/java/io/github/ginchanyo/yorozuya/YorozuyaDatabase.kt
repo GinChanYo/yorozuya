@@ -16,9 +16,10 @@ import kotlinx.coroutines.Dispatchers
         LyricsOffsetEntity::class,
         UserLyricsEntity::class,
         TrackOverrideEntity::class,
-        CustomArtworkEntity::class
+        CustomArtworkEntity::class,
+        TrackReleaseInfoEntity::class,
     ],
-    version = 8,
+    version = 9,
     // Whole upgrade chain: an installation on any older version is migrated step by step.
     // 2->3: position column in favorites (for reordering)
     // 3->4: lyrics_offsets table
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
     // 5->6: track_overrides table
     // 6->7: custom_artwork table
     // 7->8: albumArtist + genre columns in track_overrides
+    // 8->9: track_release_info table
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -33,24 +35,28 @@ import kotlinx.coroutines.Dispatchers
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
-        AutoMigration(from = 7, to = 8)
+        AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 8, to = 9),
     ]
 )
-abstract class YorozuyaDatabase : RoomDatabase(){
-    abstract fun favoriteDao() : FavoriteDao
-    abstract fun playlistDao() : PlaylistDao
-    abstract fun lyricsOffsetDao() : LyricsOffsetDao
-    abstract fun userLyricsDao() : UserLyricsDao
-    abstract fun trackOverrideDao() : TrackOverrideDao
-    abstract fun customArtworkDao() : CustomArtworkDao
+abstract class YorozuyaDatabase : RoomDatabase() {
+    abstract fun favoriteDao(): FavoriteDao
+    abstract fun playlistDao(): PlaylistDao
+    abstract fun lyricsOffsetDao(): LyricsOffsetDao
+    abstract fun userLyricsDao(): UserLyricsDao
+    abstract fun trackOverrideDao(): TrackOverrideDao
+    abstract fun customArtworkDao(): CustomArtworkDao
+    abstract fun trackReleaseInfoDao(): TrackReleaseInfoDao
+
     companion object {
         @Volatile
         private var instance: YorozuyaDatabase? = null
 
         fun get(context: Context): YorozuyaDatabase =
-            instance ?: synchronized(this){
-                instance ?: build(context.applicationContext).also {instance = it}
+            instance ?: synchronized(this) {
+                instance ?: build(context.applicationContext).also { instance = it }
             }
+
         private fun build(appContext: Context): YorozuyaDatabase =
             Room.databaseBuilder<YorozuyaDatabase>(
                 context = appContext,

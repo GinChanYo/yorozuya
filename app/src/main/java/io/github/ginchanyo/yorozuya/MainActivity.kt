@@ -215,13 +215,15 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     // Track being deleted from the device, kept while the system's confirmation dialog is on top.
     // rememberSaveable and a bare id, not a Track: the system may kill the activity behind that dialog,
-    // and only Bundle-able values come back afterwards - everything the cleanup needs is the id anyway
+    // and only Bundle-able values come back afterward - everything the cleanup needs is the id anyway
     var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Searched in allTracks, not filtered tracks: the playing song must show even if it's outside selected folders
     val currentTrack = allTracks.firstOrNull { it.id == player.currentTrackId }
 
     val favoriteDao = remember { YorozuyaDatabase.get(context).favoriteDao() }
     val favoriteIds by remember { favoriteDao.observeIds() }.collectAsState(initial = emptyList())
+
+    val trackReleaseInfoDao = remember { YorozuyaDatabase.get(context).trackReleaseInfoDao() }
 
     val userLyricsDao = remember { YorozuyaDatabase.get(context).userLyricsDao() }
     val lyricsOffsetDao = remember { YorozuyaDatabase.get(context).lyricsOffsetDao() }
@@ -304,6 +306,11 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                         allTracks.sameAlbum(track).map { it.id }
                     } else {
                         listOf(id)
+                    }
+                    cover.releaseGroupMbid?.let { mbid ->
+                        ids.forEach { trackId ->
+                            trackReleaseInfoDao.setMbid(trackId, mbid)
+                        }
                     }
                     // Old file names before the write: afterwards the rows already point to the new file
                     val oldFiles = customArtwork
@@ -459,6 +466,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             customArtworkDao.remove(id)
             artworkFile?.let { ArtworkStorage.deleteIfUnused(context, customArtworkDao, it) }
             trackOverrideDao.remove(id)
+            trackReleaseInfoDao.remove(id)
             userLyricsDao.remove(id)
             lyricsOffsetDao.remove(id)
             favoriteDao.remove(id)
@@ -477,7 +485,76 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     val lyricsFolderName = remember(lyricsFolder.uri) {
         lyricsFolder.uri?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
     }
+    val releaseInfo by remember { trackReleaseInfoDao.observeAll() }.collectAsState(initial = emptyList())
+    val releaseInfoByTrackId = remember(releaseInfo) { releaseInfo.associateBy { it.trackId } }
+    var fetchingInfo by remember { mutableStateOf(false) }
 
+    val onFetchReleaseInfo: (Track) -> Unit = { track ->
+        scope.launch {
+            fetchingInfo = true
+            try {
+                val existing = trackReleaseInfoDao.get(track.id)
+                var mbid = existing?.releaseGroupMbid
+
+                if (mbid.isNullOrBlank()) {
+                    val searchResult = searchCovers(
+                        album = track.album.orEmpty().ifBlank { track.title },
+                        artist = track.artist,
+                        title = track.title,
+                    )
+                    val candidate = when (searchResult) {
+                        is CoverSearchResult.Error -> {
+                            showMessage(searchResult.message)
+                            return@launch
+                        }
+                        is CoverSearchResult.Success ->
+                            pickAutoCandidates(searchResult.items, searchResult.step).firstOrNull()
+                    }
+                    if (candidate == null) {
+                        showMessage("Nothing found on MusicBrainz")
+                        return@launch
+                    }
+                    mbid = candidate.mbid
+                    trackReleaseInfoDao.setMbid(track.id, mbid)
+                }
+
+                when (val infoResult = fetchReleaseInfo(mbid)) {
+                    is ReleaseInfoResult.Error -> showMessage(infoResult.message)
+                    is ReleaseInfoResult.Success -> {
+                        val info = infoResult.info
+                        trackReleaseInfoDao.set(
+                            TrackReleaseInfoEntity(
+                                trackId = track.id,
+                                releaseGroupMbid = mbid,
+                                date = info.date,
+                                country = info.country,
+                                label = info.label,
+                                primaryType = info.primaryType,
+                            )
+                        )
+
+                        val fetchedGenre = info.genre?.takeIf { it.isNotBlank() }
+                        if (tracksById[track.id]?.genre.isNullOrBlank() && fetchedGenre != null) {
+                            val currentOverride = trackOverrideDao.get(track.id)
+                            val updatedOverride = currentOverride?.copy(genre = fetchedGenre)
+                                ?: TrackOverrideEntity(
+                                    trackId = track.id,
+                                    title = null,
+                                    artist = null,
+                                    album = null,
+                                    genre = fetchedGenre,
+                                )
+                            // No LyricsCache.remove here: genre takes no part in the LRCLIB search,
+                            // and dropping the cache would cost a pointless refetch (same rule as in onEditSave)
+                            trackOverrideDao.set(updatedOverride)
+                        }
+                    }
+                }
+            } finally {
+                fetchingInfo = false
+            }
+        }
+    }
     // "Fetch all" on Now: fills only what the track is missing, never replaces.
     // Cover - only without any (no custom, no embedded / cover.jpg): MusicBrainz search, first confident candidate
     // that really has an image, saved as this track's custom cover. Lyrics - only when not Found / Instrumental:
@@ -506,6 +583,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                                 try {
                                     val name = ArtworkStorage.save(context, coverArtUrl(c.mbid, 500).toUri())
                                     customArtworkDao.setAll(listOf(CustomArtworkEntity(track.id, name)))
+                                    trackReleaseInfoDao.setMbid(track.id, c.mbid)
                                     parts += "Cover saved"
                                     saved = true
                                     break
@@ -917,6 +995,9 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             infoTrackId?.let { id -> tracksById[id] }?.let { track ->
                 TrackInfoDialog(
                     track = track,
+                    info = releaseInfoByTrackId[track.id],
+                    fetching = fetchingInfo,
+                    onFetch = { onFetchReleaseInfo(track) },
                     onDismiss = { infoTrackId = null },
                 )
             }
