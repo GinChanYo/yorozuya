@@ -129,6 +129,11 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `listOf`, `emptyList()`, `emptySet()` | Immutable collections. |
 | `mutableListOf<T>()`, `+=` | Mutable list, add element. |
 | `take(n)`, `distinct()` | First `n` items / without duplicates. |
+| `all { }`, `none { }` | True when the predicate holds for every / for no element; `fields.all { it == null }` reads better than five `&&`. |
+| `maxByOrNull { }`, `sortedBy { }` | Largest element by a selector (null on an empty list) / sorted copy; `sortedBy { it.date ?: "9999" }` pushes missing dates last. |
+| `firstNotNullOfOrNull { }` | First non-null result of the lambda; walks a list of wrappers and stops at the first real value. |
+| `String?.equals(other, ignoreCase = true)` | Null-safe comparison on a nullable receiver: two nulls are equal, no `?.` needed. |
+| `flatMap { }` | Map each element to a list and flatten one level (releases → media → tracks). |
 | `java.util.UUID.randomUUID()` | Random unique id; `"${UUID.randomUUID()}.jpg"` = a file name that never repeats. |
 | `File(dir, name)`, `dir.mkdirs()`, `file.delete()`, `file.outputStream()` | `java.io.File`: path, create folders, delete, write stream. |
 | `input.copyTo(output)` | Copy one stream into another (both inside `use`). |
@@ -241,6 +246,11 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | Name | Meaning |
 |---|---|
 | `Context` | App's handle to the system: resources, services, prefs, `contentResolver`. |
+| `MediaStore.createDeleteRequest(resolver, uris)` | `PendingIntent` whose system dialog asks to delete those files (API 30+); the dialog names the file, so no confirmation of your own. |
+| `ActivityResultContracts.StartIntentSenderForResult()` | Launcher contract for a `PendingIntent` that belongs to another process; the result carries only `resultCode`. |
+| `IntentSenderRequest.Builder(pendingIntent).build()` | Wraps the `PendingIntent` for that launcher. |
+| `Activity.RESULT_OK` | The user confirmed; anything else = cancelled. |
+| `MediaStore.Audio.Media.ALBUM_ARTIST` / `.GENRE` | Extra tag columns (API 30+). `GENRE` is filled from the scanner's own table, so it is often null even when the file has the tag; `ALBUM_ARTIST` often comes back as `""`. |
 | `ComponentActivity` | Base class of a screen (activity); `MainActivity` extends it. |
 | `onCreate(savedInstanceState: Bundle?)` | Lifecycle callback: activity/service created. |
 | `onDestroy()` | Lifecycle callback: about to be destroyed. |
@@ -572,6 +582,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `@Query("SELECT ... WHERE id = :id")` | SQL for the function below it; `:id` = function parameter. Checked at build time. |
 | `@Insert(onConflict = OnConflictStrategy.IGNORE)` | Insert a row; IGNORE = skip if the key exists. |
 | `@Upsert suspend fun set(row)` | Insert, or update the existing row with the same primary key (SQL `INSERT ... ON CONFLICT DO UPDATE`). |
+| `@Insert(IGNORE)` + `UPDATE` in one `@Transaction` | Partial upsert: write **one** column of a row that may not exist yet. A plain `@Upsert` would replace the whole row and wipe the other columns (`TrackReleaseInfoDao.setMbid`). |
+| `AutoMigration(from, to)` with a new column | Generates `ALTER TABLE ... ADD COLUMN`. Works for a nullable column (or one with `defaultValue`); a `NOT NULL` column without a default cannot be auto-migrated. |
+| `app/schemas/<db>/N.json` | Exported schema of version N; needed to generate the migration into N+1, so it goes into git with the code. |
 | DAO write without `suspend` | Room generates a blocking call; on the main thread it throws. Writes are `suspend`, so `setQueryCoroutineContext(IO)` moves them off the main thread. |
 | `@Insert suspend fun x(row): Long` | Returns the new row id. |
 | `@Insert(onConflict = IGNORE)` returning `Long` | `-1` if the row was skipped because the key exists. |
@@ -630,20 +643,27 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 
 | File | Item | Purpose |
 |---|---|---|
-| `Track.kt` | `data class Track(id, uri, title, artist?, album?, duration, relativePath, fileName, customArtwork: File? = null)` | One song from MediaStore; `relativePath` + `fileName` identify the file across devices; `customArtwork` filled by `withCustomArtwork`. |
+| `Track.kt` | `data class Track(id, uri, title, artist?, album?, duration, relativePath, fileName, customArtwork: File? = null, albumArtist: String? = null, genre: String? = null)` | One song from MediaStore; `relativePath` + `fileName` identify the file across devices; `customArtwork` filled by `withCustomArtwork`. |
 | | `List<Track>.withCustomArtwork(rows, dir)`, `Track.artworkModel(): Any`, `List<Track>.sameAlbum(track)` | Custom covers applied to the library / what Coil loads (custom file ?: `TrackArtwork(uri)`) / same album + artist (blank album → the track only). |
 | | `Track.toMediaItem()` | `MediaItem` with uri, `mediaId` and `MediaMetadata` (title/artist/album); used by `playQueue` and the service. |
 | | `Track.withOverride(o?)`, `List<Track>.withOverrides(overrides)` | Apply user tag corrections (null field = file tag); the list version returns the same list when there are none. Used by `AppScaffold` and `PlaybackService`. |
-| `TrackOverrideEntity.kt` | `TrackOverrideEntity(trackId, title?, artist?, album?)` | Row of `track_overrides`: tag corrections, file untouched. |
-| | `buildOverride(original, title, artist, album): TrackOverrideEntity?`, private `normalized` | Field values → row; blank / equal to the file tag = `null`, nothing differs = `null` (no row). |
+| `TrackOverrideEntity.kt` | `TrackOverrideEntity(trackId, title?, artist?, album?, albumArtist? = null, genre? = null)` | Row of `track_overrides`: tag corrections, file untouched. |
+| | `buildOverride(original, title, artist, album, albumArtist, genre): TrackOverrideEntity?`, private `normalized` | Field values → row; blank / equal to the file tag = `null`, nothing differs = `null` (no row). |
 | `TrackOverrideDao.kt` | `observeAll(): Flow`, `get(trackId)`, `set` (`@Upsert`), `getAll()`, `insertIfAbsent(): Long`, `remove(trackId)` | Tag correction queries. |
 | `EditTagsDialog.kt` | `EditTagsDialog(original, current, hasOverride, albumSize, onSave(override, tagsChanged, cover?), onDismiss)` | "Edit tags & cover": thumbnail + ✕, "From phone" (Photo Picker), "MusicBrainz" (`CoverSearchDialog`), "Apply to whole album"; Title/Artist/Album fields (file tag as placeholder). Save (nothing changed → close), Reset (tags only), Cancel. |
-| | `data class CoverEdit(uri?, wholeAlbum)` | Cover change applied on Save; `uri == null` = remove the custom cover. |
+| | `data class CoverEdit(uri?, wholeAlbum, releaseGroupMbid? = null)` | Cover change applied on Save; `uri == null` = remove the custom cover; the mbid is stored for "Fill from MusicBrainz" and for spreading the cover over the release. |
 | `CustomArtworkEntity.kt` | `CustomArtworkEntity(trackId, fileName)` | Row of `custom_artwork` (column `filename`): user-picked cover file name. |
 | `CustomArtworkDao.kt` | `observeAll(): Flow`, `setAll(rows)` (`@Upsert`), `remove(trackId)`, `removeAll(ids)`, `countByFile(name)` | Custom cover queries. |
 | `ArtworkStorage.kt` | `object ArtworkStorage`: `dir(context)`, `save(context, uri): String`, `deleteIfUnused(context, dao, name)` | Cover files in `filesDir/artwork` under UUID names; `save` copies a `content://` uri or downloads `http(s)`. |
 | `CoverSearchDialog.kt` | `CoverSearchDialog(initialAlbum, initialArtist, onPick, onDismiss)`, private `CoverCandidateCell` | MusicBrainz search: album/artist fields, auto-search, grid of Cover Art Archive thumbnails (clickable once loaded). |
 | `TrackLoader.kt` | `suspend loadTracks(context): List<Track>` | Query MediaStore for music, on IO by itself. |
+| `TrackInfoDialog.kt` | `TrackInfoDialog(track, info?, fetching, onFetch, onDismiss)`, private `InfoRow(label, value?)` | Read-only window by long press: file tags, MusicBrainz fields, "Fill from MusicBrainz"; an em dash marks a missing value. |
+| `TrackReleaseInfoEntity.kt` | `TrackReleaseInfoEntity(trackId, releaseGroupMbid?, date?, country?, label?, primaryType?)`, `TrackReleaseInfoDao` | Row of `track_release_info`; `setMbid` = `@Insert(IGNORE)` + `UPDATE` in a `@Transaction`, so a cover pick does not wipe fetched fields. |
+| `LrcLibLyricsEntity.kt` | `LrcLibLyricsEntity(trackId, title, artist?, album?, durationSec, plain?, synced?, instrumental, fetchedAt)` | Row of `lrclib_lyrics`: a downloaded answer plus the tags it was fetched with. |
+| | `LyricsTags`, `Track.lyricsTags()`, `matches(tags)`, `toLyricsResult()`, `isStaleNotFound(now)`, `LyricsResult.toCacheEntity(tags, now)`, `NOT_FOUND_RETRY_MS` | Pure rules of the lyrics table: a row is valid while its tags match, NotFound is retried after 30 days, `Error` / `Loading` are never stored (`null`). |
+| `LrcLibLyricsDao.kt` | `get(trackId)`, `set` (`@Upsert`), `remove(trackId)`, `clear()` | Offline lyrics queries; no `Flow` — read inside `loadLyrics`, not from composition. |
+| `Lyrics.kt` | `suspend loadLyrics(track, userLyricsDao, cacheDao, refresh = false)` | The whole chain: memory → `user_lyrics` → stored row → LRCLIB → store. Not wrapped in `withContext`: the memory cache belongs to the main thread. |
+| `MusicBrainz.kt` | `fetchReleaseInfo(mbid)` → `ReleaseInfoResult`, `fetchReleaseTrackTitles(mbid)` → `TrackTitlesResult`, `parseReleaseTrackTitles(body)`, `titleKey(title)` | Release details (two gated requests) and the release's track list; `titleKey` compares titles ignoring case and punctuation. |
 | `Tabs.kt` | `enum class Tab(label, icon)` | `QUEUE`, `NOW_PLAYING`, `PLAYLISTS`, `STORAGE`, `DOWNLOADER`; icon = `R.drawable.ic_*`. |
 | `MainActivity.kt` | `MainActivity` | Entry point; Coil singleton (`TrackArtworkKeyer`, `TrackArtworkFetcher.Factory`, `OkHttpNetworkFetcherFactory`, crossfade), `rememberThemeSettings()` + `YorozuyaTheme(theme, mode, amoled) { AppScaffold(themeSettings) }`. |
 | | `AppScaffold(themeSettings)` | Root UI: `rawTracks` + `overrides` + `customArtwork` (Flows) → `allTracks` (tag corrections + custom covers), `tracksById`, `rawTracksById`, `editTagsTrackId` + `EditTagsDialog` + `onEditSave` (tags if changed, cover via `ArtworkStorage`), `fetching` + `lyricsReload` + `onFetchAll(track)`, tabs, `showSettings` (settings screen instead of the tab), `lyricsEditorTrackId` (`rememberSaveable`) → `lyricsEditorTrack` (editor instead of everything, bottom bar hidden), `showLyrics` (hoisted from the Now screen), permission, `allTracks`, `player`, `listState` + auto-scroll effect (also for `detailListState`), `library`, filtered `tracks`, snackbar + `showMessage`, `favoriteIds`, `toggleFavorite(id)`, `actionTrack` + `TrackActionsDialog`, `playlists`, `countsById` / `favoritesCount` (only tracks in the library), `openedList`, `openedTracks`, `queueTracks` (real queue), `queueTabSource` + `queueSourceTracks` + `queueTabTracks` + `queueSources` (Queue tab dropdown), `importLauncher` / `exportLauncher` (used by Settings → Backup), `lyricsFolder` + `folderLauncher` / `releaseFolder` / `clearLyricsFolder` / `lyricsFolderName` (Settings → Lyrics), `libraryStats`, `libraryLoaded`, `lyricsOffset` + `onLyricsOffsetChange` (current track's offset from Room), `userLyricsDao` + `onLyricsSave` (✓ of the editor: user lyrics row, cache, offset reset), editor `initialText` with the offset baked in; `bottomBar` = mini player + `NavigationBar`. |
@@ -653,7 +673,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `QueueSource.toPrefString()`, `queueSourceFromPrefString(text)` | `"library"` / `"favorites"` / `"playlist:42"` for prefs; `null` for broken text. |
 | `MainActivity.kt` | `Placeholder(name)` | Stub screen for unfinished tabs ("Get"). |
 | `SettingsScreen.kt` | `SettingsScreen(onBack, onImport, onExport, themeSettings, stats, lyricsFolderName, onPickLyricsFolder, onClearLyricsFolder, modifier)` | Settings over the tab content: back arrow + title, scrolling sections (Appearance, Lyrics, Backup, Library, About), `BackHandler`. |
-| | `LyricsSettings(lyricsFolderName, onPickFolder, onClearFolder)` | "Lyrics folder" row: name / "Not set", tap = pick, clear button only when set. |
+| | `LyricsSettings(lyricsFolderName, onPickFolder, onClearFolder, onClearCache)` | "Lyrics folder" row (name / "Not set", tap = pick, clear button only when set) and "Clear lyrics cache" (empties `lrclib_lyrics` and `LyricsCache`). |
 | | `SettingsSection(title) { content }` | One section: colored title + `ColumnScope` slot. |
 | | `data class LibraryStats(tracks, filteredTracks, folders, totalDurationMs, playlists, favorites)` | Numbers for Settings → Library, computed in `AppScaffold` (`libraryStats`). |
 | | `BackupSettings(onImport, onExport)` | Import/export rows; only report the tap, launchers live in `AppScaffold`. |
@@ -667,7 +687,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | | `formatTime(ms)` | `83500` → `"1:23"`. |
 | | `formatTotalDuration(ms)` | `"45 min"`, `"12 h 5 min"`, `"2 d 3 h"` for the whole library. |
 | `SeekBar.kt` | `PlayerSeekBar(player, modifier)` | Slider + monospace time labels with own drag state; "Now" tab only. |
-| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, onEditTags, loadUserLyrics, showLyrics, onToggleLyrics, background, fetching, onFetchAll, lyricsReload)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, offset only for synced lyrics, "Fetch all" `ic_sync` / spinner, lyrics toggle), Color background via `animateColorAsState`, `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` (keys: id, tags, `lyricsReload`): `LyricsCache` → `loadUserLyrics` (Room) → `fetchLyrics`. |
+| `NowPlayingScreen.kt` | `NowPlayingScreen(player, track?, showMessage, isFavorite, onToggleFavorite, offsetMs, onOffsetChange, onEditLyrics, onEditTags, onShowInfo, loadLyrics, showLyrics, onToggleLyrics, background, fetching, onFetchAll, lyricsReload)` | "Now" tab: `Box` layers background (`NowBackground`: artwork color / blurred artwork / none) → scrim (`surface` at 0.6 alpha) → content. Top row (edit ✏️ + offset `−`/value/`+` in lyrics mode, offset only for synced lyrics, "Fetch all" `ic_sync` / spinner, lyrics toggle), Color background via `animateColorAsState`, `fastPolling` on while lyrics are shown (`DisposableEffect`), cover or `LyricsView` (`showLyrics`, tap the cover or the button), info, ♡ + shuffle/repeat row, slider, prev/play/next. Lyrics via `produceState` (keys: id, tags, `lyricsReload`): `LyricsCache` → `loadUserLyrics` (Room) → `fetchLyrics`. |
 | | `LyricsView(lyrics, positionMs: () -> Long, offsetMs, onSeek, modifier)` | Synced: `LazyColumn` of lines, current one (`derivedStateOf` + `indexOfLast` over `timeMs + offsetMs`) bold/primary, auto-scrolled to a third of the height (paused while dragged and 3 s after, `userScrolling`); tap a line → `onSeek(timeMs + offsetMs)`. Plain: scrolling `Box`. Other states: a short message. |
 | `Lyrics.kt` | `LrcLibResponse` | `@Serializable` answer of LRCLIB `/api/get` and one item of `/api/search` (`albumName?`, `duration: Double` seconds). |
 | | `sealed interface LyricsSearchResult { Success(items), Error(message) }`, `searchLyrics(query)`, `parseSearchResponse(body)` | `/api/search?q=` on IO; empty list = nothing found. Parser is pure, tested in `LyricsSearchTest`. |
@@ -741,12 +761,12 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `LyricsOffsetDao.kt` | `observe(trackId): Flow<Long?>`, `getAll()` (backup), `set(entity)` (`@Upsert`), `insertIfAbsent(entity)` (backup import), `remove(trackId)` | Lyrics offset queries. |
 | `PlaylistEntity.kt` | `PlaylistEntity(id, name, createdAt)` | Row of table `playlists`. |
 | `PlaylistTrackEntity.kt` | `PlaylistTrackEntity(playlistId, trackId, position)` | Row of table `playlist_tracks`; cascade-deleted with its playlist. |
-| `PlaylistDao.kt` | `observePlaylists()`, `createPlaylist()`, `deletePlaylist(id)`, `observeTrackIds(id)`, `topPosition(id)`, `bottomPosition(id)`, `insertTrack(row)`, `addTrack(): Boolean`, `removeTrack()`, `observeAllTracks()`, `rename()`, `getAllPlaylists()`, `getTrackIds(id)`, `setPosition()`, `reorder(id, ids)` | Playlist queries. |
+| `PlaylistDao.kt` | `observePlaylists()`, `createPlaylist()`, `deletePlaylist(id)`, `observeTrackIds(id)`, `topPosition(id)`, `bottomPosition(id)`, `insertTrack(row)`, `addTrack(): Boolean`, `removeTrack()`, `removeTrackEverywhere(trackId)`, `observeAllTracks()`, `rename()`, `getAllPlaylists()`, `getTrackIds(id)`, `setPosition()`, `reorder(id, ids)` | Playlist queries. |
 | `PlaylistTarget.kt` | `sealed interface PlaylistTarget { Favorites, Custom(id) }` | Which list is opened on the Playlists tab. |
 | `PlaylistsScreen.kt` | `PlaylistsScreen(playlists, favoritesCount, onOpen, onCreate, counts)` | Playlists tab: header (title only, `heightIn(min = 48.dp)`), Favorites + playlists with track counts + "New Playlist" dialog. |
 | | `PlaylistNameDialog(title, confirmLabel, initialName, onConfirm, onDismiss)` | Name input dialog, shared by create and rename. |
 | `PlaylistDetailScreen.kt` | `PlaylistDetailScreen(title, tracks, player, listState, onBack, onDelete?, onRemoveTrack, onRename?, onReorder?)` | Opened playlist: header with back/rename/delete, reorderable track list, `BackHandler`, long press → remove dialog. |
-| `TrackActionsDialog.kt` | `TrackActionsDialog(track, isFavorite, playlists, onToggleFavorite, onAddTo, onEditTags, onDismiss)` | Long-press menu: favorite toggle, "Edit tags & cover", "Add to <playlist>". |
+| `TrackActionsDialog.kt` | `TrackActionsDialog(track, isFavorite, playlists, onToggleFavorite, onAddTo, onEditTags, onInfo, onDelete, onDismiss)` | Long-press menu: favorite toggle, "Edit tags & cover", "Track info", "Add to <playlist>", and "Delete from device" in the error color. |
 | `Backup.kt` | `BackupFile`, `BackupTrackRef`, `BackupPlaylist`, `BackupLyrics`, `BackupOffset`, `BackupOverride`, `BACKUP_VERSION`, `backupJson` | Backup file format (JSON) and its `Json` settings. |
 | | `Track.toRef()`, `buildBackup(favoriteDao, playlistDao, lyricsDao, offsetDao, overrideDao, tracksById)` | Database → `BackupFile`; ids missing from the library are skipped. `tracksById` = file tags (`rawTracksById`). |
 | | `TrackMatcher(library).find(ref)` | Backup entry → current `Track?`: folder + name, then name alone, then tags (unique match only). |

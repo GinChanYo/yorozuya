@@ -42,6 +42,12 @@ Bad metadata is fixed by writing to Room (track ID + corrected fields) rather th
 
 *Built 2026-12-13.* Table `track_overrides`, `null` field = the file tag; a blank field or one equal to the file tag stores nothing, so there's no "erase the artist". Corrections are applied **in one place**: `rawTracks` (MediaStore) + the overrides `Flow` → `allTracks`, which everything else reads. The service subscribes to the same `Flow` and rewrites the queue's `MediaItem`s, so the notification follows without the app telling it anything. Backup refs keep the **file** tags: they are what is identical on another device, while corrections are local data.
 
+### Track info: which field comes from where
+
+A read-only window by long press (on a track in a list, or on Now's artwork), not another line on the Now screen — the tab is crowded enough.
+
+*Built 2026-12-23.* Three sources, three different rules. **From the file (MediaStore):** album artist and genre, overridable exactly like the title; year, track number and composer were dropped on purpose — nothing reads them. **From MusicBrainz:** release date, country, label, primary type — the file has no counterpart for them, so they are not overridable and live in their own table `track_release_info` together with the `releaseGroupMbid` that a cover pick leaves behind. **Genre is the overlap:** MediaStore fills it only sometimes, so "Fill from MusicBrainz" writes it as an override, but **only when it is empty** — a tag the user sees in the file is never overwritten by a guess. Release fields are not in the backup: they are re-fetchable, like the lyrics cache. The new tags never reach the LRCLIB or cover searches, which take their parameters explicitly — and a genre-only edit must not even drop the cached lyrics, so the "tags changed" flag that writes the row is computed separately from the one that invalidates lyrics.
+
 ### Album art search order
 
 0. Picked by the user (from the phone or from MusicBrainz) — wins over everything; see "Custom covers"
@@ -62,6 +68,12 @@ ExoPlayer extracts only the embedded picture for the notification. `artworkUri` 
 ### Custom covers: copied into app storage
 
 A picked image (a phone photo or a Cover Art Archive download) is **copied** into `filesDir/artwork` under a random UUID name; table `custom_artwork(trackId, filename)` keeps only the name (paths differ after a reinstall). A copy needs no persistable permission, works offline and survives the original being moved. The random name lets an album share one file ("Apply to whole album") and gives every pick a new path, so Coil's cache never serves the previous picture; a file is deleted once no row points to it. Applied on Save together with the tags; ✕ removes the custom cover.
+
+### A picked cover names the album and spreads over it
+
+*Built 2026-12-24.* Picking a cover in the MusicBrainz dialog types the release group's title into the Album field — into the form, so Save stores it as an ordinary correction and Cancel drops it; no second path into the database. Singles are excluded: a single carries the song's own name, which in an album tag is noise.
+
+After the save the same image goes to the artist's other songs of that release. The album is identified by **MusicBrainz's track list** (`release?release-group=<mbid>&inc=recordings`, all editions, so deluxe bonus tracks belong too), not by the album tag — a missing or wrong album tag is exactly the case this feature exists for, while "every track of the artist" would smear one cover over a whole discography. The artist is matched through our own tags on both sides (no 杏里/Anri mismatch) and titles through `titleKey`, which lowercases and strips punctuation but leaves other scripts alone. The file is already in `filesDir/artwork`, so the extra tracks only need one row each — and a track that already has a custom cover of its own is left alone: an explicit choice is never overwritten.
 
 ### Cover search: a chain of queries, then the artist's discography
 
@@ -100,6 +112,14 @@ The mini player sits in `bottomBar` above `NavigationBar`, not on top of a scree
 * **Format:** JSON via kotlinx.serialization (worked with AGP 9; the fallback was the built-in `org.json`). A `version` field (`BACKUP_VERSION`) at the top so older files can still be read after the format changes; `encodeDefaults = true`, otherwise a field equal to its default — the version included — isn't written at all.
 * **Merge, not replace.** Nothing is deleted. Existing favorites are skipped, a playlist with the same name is extended at the end instead of duplicated, so importing twice changes nothing and a re-import repairs a playlist after a renamed file. Replace would need a confirmation and could still wipe data by mistake. User lyrics and offsets already on the device win over the file: an old backup can't undo fresh edits.
 * **Format version only for incompatible changes.** New fields with defaults keep `BACKUP_VERSION` at 1: old files read them as empty, older app versions skip them (`ignoreUnknownKeys`).
+
+### Deleting a song: the system asks, we clean up
+
+*Built 2026-12-23.* `MediaStore.createDeleteRequest` returns a `PendingIntent` whose dialog already names the file, so the app adds no confirmation of its own; `minSdk = 33` means there is no older branch to keep. Which track is being deleted is remembered as a **`rememberSaveable` id**, because the system may kill the activity while that dialog is on top — and the id is all the cleanup ever needed.
+
+Deleting the file is only half of it. Every row that pointed at the track goes too (override, user lyrics, offset, favorite, custom artwork plus its file when no one else uses it, release info, lyrics cache, and all playlists), and the track leaves the queue **and** the service's `originalOrder` through a custom command: only the service holds the pre-shuffle order, so without that second step turning shuffle off would bring a deleted file back. The command also saves the queue state itself, since removing a non-current item fires no player listener and the stale id would be restored on the next launch.
+
+This is the one case where rows are deleted rather than kept (see below): the file is gone on purpose, by the user's own hand, and cannot come back by putting an SD card in.
 
 ### Rows for missing tracks are kept
 
@@ -140,7 +160,7 @@ Sections:
 
 **Request rules.** `/api/get` with `track_name`, `artist_name`, `duration` (seconds, `Track.duration` is ms) and `album_name` only when the album is known. No artist → `NotFound` without a request: LRCLIB matches by title + artist, and an untagged file's title is its file name. A `User-Agent` with the app name and repo link, as LRCLIB asks. 404 = `NotFound`, not an error.
 
-**State on the screen, cache in an `object`.** Lyrics are needed by one screen, so `produceState` lives in `NowPlayingScreen`, not in `AppScaffold`. The screen leaves composition on every tab switch, so the cache is a file-level `object LyricsCache` (in memory, until the app restarts). `Error` is never cached — one lost connection would stick to the track; `NotFound` is cached — the database won't change in a minute (revisit with the override table in 0.4).
+**State on the screen, cache in an `object`.** Lyrics are needed by one screen, so `produceState` lives in `NowPlayingScreen`, not in `AppScaffold`. The screen leaves composition on every tab switch, so the cache is a file-level `object LyricsCache` (in memory, until the app restarts). `Error` is never cached — one lost connection would stick to the track; `NotFound` is cached — the database won't change in a minute. *Since 2026-12-23* the chain lives in `loadLyrics` instead of the screen, and the memory cache sits in front of the on-disk one (see "Offline lyrics: a row is valid while its tags are").
 
 **Lyrics replace the artwork, not share the screen with it.** Under a full-width cover only a few lines fit. Tapping the cover (or the lyrics button in the top row) swaps the square for the lyrics, which stretch from the top row down to the title/artist/album. Once lines are synced, a tap on a line seeks to it, so the lyrics button stays in the top row in both modes as the way back. The background follows the artwork (see below).
 
@@ -189,6 +209,14 @@ Rotation recreates the Activity. The "Now" layout (full-width square artwork) do
 ### LRCLIB: exact lookup first, fuzzy search as a fallback
 
 *Decided 2026-12-13.* `/api/get` needs title + artist + album + duration to match, so one differing album name gave `NotFound`. On `NotFound` (or without an artist) the app asks `/api/search` by title and artist and takes a result with lyrics within `MATCH_TOLERANCE_SEC` (5 s, deliberately wider than LRCLIB's 2 s), synced first, then the closest length. The editor's search dialog dims results by the same constant. A picked search result may offer its tags ("Use tags from LRCLIB?", only the differing fields), but tags are **never replaced automatically**: LRCLIB entries are often romanized or from another release.
+
+### Offline lyrics: a row is valid while its tags are
+
+*Built 2026-12-23.* Downloaded lyrics are kept in `lrclib_lyrics`, one row per track, **together with the tags they were fetched with** (title, artist, album, duration in seconds). A row is trusted only while those tags still match the track, so an edited tag or a retagged file makes it stale by itself and nothing has to invalidate anything. A stale row is never deleted either — it stops matching and is overwritten by the next answer.
+
+What is stored: Found, Instrumental and **NotFound** — without the last one every restart would ask LRCLIB about the same track again; a stored NotFound is retried after 30 days or by "Fetch all" (`refresh = true`). An `Error` is never stored, the same rule the in-memory cache already had: one lost connection must not stick to a track. There is no separate "not found" column: no text and not instrumental *is* NotFound, the same mapping the LRCLIB response already uses.
+
+The whole chain lives in one `loadLyrics(track, daos, refresh)` — memory → user lyrics → stored row → network → store — and the Now screen only asks for a result. It is deliberately not wrapped in `withContext(Dispatchers.IO)`: the memory cache is a plain map touched from the main thread, Room switches to IO by itself and the network call has its own switch. The rules (tag matching, staleness, result ↔ row) are pure functions beside the entity, which is what makes them unit-testable — a `Track` carries an `android.net.Uri` and cannot be built in a plain JVM test at all. Not in the backup: the data is re-downloadable, and Settings → "Clear lyrics cache" drops the table and the memory copy together.
 
 ### Lyrics folder: chosen once, export overwrites
 
@@ -315,13 +343,15 @@ Everything about fetching what a file lacks and remembering it.
 * ✅ `cover.jpg` / `folder.jpg` fallback — comes from MediaProvider, also in the notification (see "Album art search order", "Notification artwork: own `BitmapLoader`") (2026-12-13)
 * ✅ Online cover art: MusicBrainz → Cover Art Archive, "Find cover" in Edit tags & cover (2026-12-13, device-tested 2026-12-19)
 * ✅ "Fetch all" button on the "Now" tab: missing cover and lyrics for the current track in one tap (IDEAS #15) (see the decision about "Fetch all" above) (2026-12-13)
-* Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16) — design accepted: table with the tags it was fetched with, NotFound retried after 30 days, Settings → "Clear lyrics cache"
+* ✅ Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16) (see "Offline lyrics: a row is valid while its tags are") (2026-12-23)
 * Custom covers in the backup
-* Extra tags in a "Track info" window (long press): album artist and genre from MediaStore, release date / country / label / type from MusicBrainz, all overridable like the title — design accepted 2026-12-20
+* ✅ Extra tags in a "Track info" window (long press): album artist and genre from MediaStore, release date / country / label / type from MusicBrainz (see "Track info: which field comes from where") (2026-12-23)
 * ✅ Revisit `NotFound` caching together with the override table: a tag edit drops the track's cache entry and re-fetches (2026-12-13)
 
 ### Done beyond the plan
 
+* ✅ Delete a song from the device — planned for 0.6, written earlier because the cleanup touches every table 0.4 added (see "Deleting a song: the system asks, we clean up") (2026-12-23)
+* ✅ A picked cover names the album and spreads over the release's other tracks (see "A picked cover names the album and spreads over it") (2026-12-24)
 * ✅ Reliable cover search: query chain, artist discography browsing, 503 retries, a cooldown and caches, three times faster thumbnails (see "Cover search…", "MusicBrainz traffic…", "Cover thumbnails…") (2026-12-20)
 * ✅ Custom covers: picked from the phone or MusicBrainz, whole album at once, notification follows (see "Custom covers: copied into app storage") (2026-12-13)
 * ✅ LRCLIB fallback search when the exact lookup finds nothing; tags from a picked search result on confirmation (see "LRCLIB: exact lookup first, fuzzy search as a fallback") (2026-12-13)
@@ -338,7 +368,7 @@ Everything about fetching what a file lacks and remembering it.
 
 ## Version 0.6 — managing the music
 
-* Delete a song from the device (steps given 2026-12-20): the system's own `createDeleteRequest` dialog does the asking, we clean up our rows, the artwork file, the queue and the service's `originalOrder`
+* ~~Delete a song from the device~~ — done in 0.4 (2026-12-23), see "Deleting a song: the system asks, we clean up"
 * Write corrections into the audio file itself — tags **and** the embedded cover — behind an explicit "Write to file" button, never automatically: the override table stays the source of truth and is always reversible, while a file write is not. Needs a TagLib wrapper that takes a file descriptor (scoped storage gives no path) plus a `createWriteRequest` consent and a rescan afterwards. Updating MediaStore columns alone is not enough: a media rescan reverts them from the file's tags, and there is no artwork column to write at all
 * More queue filtering methods (IDEAS #1)
 * Play a folder as its own queue (IDEAS #3)

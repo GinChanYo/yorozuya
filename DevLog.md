@@ -1866,3 +1866,71 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - "Track info" window by long press: album artist and genre from MediaStore, release date / country / label / type from MusicBrainz, all overridable. Design accepted 2026-12-20.
 - Writing corrections into the audio file itself (tags and embedded cover) deferred to 0.6 — see the decision in DECISIONS.md.
 - Offline LRCLIB lyrics still pending; it and the extra tags both want DB 7 → 8, whichever lands first.
+
+## 2026-12-23 — Deleting a song from the device
+
+### Added: "Delete from device" in the long-press menu
+- `TrackActionsDialog` got a red last row; `ActionRow` grew a `color: Color = Color.Unspecified` parameter — "unspecified" is not a color but "take whatever the theme gives", so every other row stays untouched.
+- No confirmation dialog of our own: `MediaStore.createDeleteRequest(resolver, listOf(uri))` returns a `PendingIntent` launched through `ActivityResultContracts.StartIntentSenderForResult` + `IntentSenderRequest.Builder`, and the system asks for confirmation itself, naming the file. `minSdk = 33`, so no `RecoverableSecurityException` fallback is needed.
+- `pendingDeleteId` is a **`rememberSaveable` id, not a `Track`**: the system may kill the activity while its own dialog is on top, and only Bundle-able values come back afterwards. Storing the id turned out simpler rather than a compromise — the whole cleanup only ever used `track.id`.
+- On `RESULT_OK`: `player.forgetTrack(id)` → `rawTracks` filtered in place (no MediaStore re-query; `allTracks` and everything downstream recompute) → `LyricsCache.remove` → the rows. The artwork file name is read **before** `customArtworkDao.remove`, otherwise `countByFile` counts the row we are about to delete and `deleteIfUnused` keeps the file forever.
+- Rows cleaned: override, user lyrics, lyrics offset, favorite, custom artwork (+ file via `deleteIfUnused`), release info, LRCLIB cache, and every playlist through a new `PlaylistDao.removeTrackEverywhere(trackId)` — one `DELETE ... WHERE trackId = :trackId`, since `playlist_tracks` holds pairs.
+
+### Added: `CMD_FORGET_TRACK` in the service
+- Only the service holds `originalOrder` (the order from before shuffle), so removing the item through the controller alone would let "shuffle off" resurrect a file that no longer exists. The command removes the item by `mediaId` **and** filters `originalOrder`.
+- The branch saves state itself: removing a non-current item fires no listener, so the deleted id would stay in prefs and `restoreState` would rebuild a dead `MediaItem` on the next launch. An emptied queue clears `KEY_QUEUE` / `KEY_ORIGINAL` by hand, because `saveState()` returns early when the player has no items.
+
+## 2026-12-23 — "Track info": extra tags, overrides and a MusicBrainz fill
+
+### Added: album artist and genre from MediaStore (stage A)
+- `albumArtist` / `genre` in `Track` (nullable, `= null`, so every other `Track(...)` call site stays valid and `copy()` carries them for free); `ALBUM_ARTIST` and `GENRE` in the `TrackLoader` projection, read with `isNotBlank() && it != MediaStore.UNKNOWN_STRING` — ALBUM_ARTIST often comes back as `""` rather than `<unknown>`, and an empty string in the window looks like a broken tag.
+- `TrackInfoDialog`: a scrollable `Column` of `InfoRow`s (label above value), an em dash for a missing tag so it is visible what could still be filled, `formatTime` reused for the duration.
+- Two ways in: a "Track info" row in the long-press menu, and a long press on Now's artwork — the square's `clickable` became `combinedClickable(onClick = onToggleLyrics, onLongClick = onShowInfo)`, so a tap still swaps the cover for the lyrics.
+- MediaStore's `GENRE` is empty for part of the library: the scanner fills it from its own genre table and not always from the file. That is the reason stage C exists for this field.
+
+### Added: both fields are overridable (stage B, DB 7 → 8)
+- Two nullable columns in `track_overrides`; the auto-migration is two `ALTER TABLE ... ADD COLUMN ... TEXT DEFAULT NULL` statements — possible only because the columns are nullable, a `NOT NULL` column without a default cannot be auto-migrated.
+- `buildOverride` takes the two extra values and decides with `fields.all { it == null }` instead of a chain of `== null`; `withOverride` applies them; the "More tags" section of Edit tags & cover opens by itself when the track already has a correction in those fields.
+- The dialog's outer `Column` became `verticalScroll`: `AlertDialog`'s text slot does not scroll on its own, and with the extra fields open the buttons would leave the screen.
+- `BackupOverride` carries both fields with `BACKUP_VERSION` still at 1 — new fields with defaults are compatible in both directions (`ignoreUnknownKeys`).
+- The LRCLIB-tags path in the lyrics editor passes the **current** extra tags into `buildOverride`: `track_overrides` stores one row per track, so passing blanks would silently erase a correction made in the dialog.
+- A genre-only edit must not throw away cached lyrics. `tagsChanged` gated both the row write and `LyricsCache.remove`, so `onEditSave` now computes `lyricsTagsChanged` separately from the effective title/artist/album (`rawTracksById[id]?.withOverride(entity)`), which also covers Reset.
+
+### Added: "Fill from MusicBrainz" (stage C, DB 8 → 9)
+- New table `track_release_info`: `releaseGroupMbid` + release date, country, label, primary type. The mbid is written when a cover is picked (in Edit tags through `CoverEdit.releaseGroupMbid`, and in Fetch all when it saves a cover itself), so a later fill needs no search.
+- `setMbid` is `@Insert(onConflict = IGNORE)` + `UPDATE` inside a `@Transaction`, the same shape as `PlaylistDao.addTrack`: a plain `@Upsert` replaces the whole row and would wipe already fetched fields when only the mbid is known.
+- `fetchReleaseInfo(mbid)` makes two gated requests: `release-group/{mbid}?inc=genres` for primary type, first-release-date and the top genre by count, then `release?release-group=<mbid>&inc=labels` for the country and label of the earliest release. Two, because `inc=labels` exists only on a release, not on a release group.
+- With no stored mbid the window searches exactly like Fetch all (`searchCovers` → `pickAutoCandidates`, score ≥ 90, never the "found by song" step) and stores what it picked. Genre is written as an override **only when the effective genre is empty**; album artist stays file-only; the release fields are deliberately not in the backup, being re-fetchable.
+- Known and accepted: country comes from the earliest release, which for "OK Computer" is the Japanese edition.
+
+## 2026-12-23 — Offline LRCLIB lyrics
+
+### Added: `lrclib_lyrics` (DB 9 → 10)
+- One row per track: the tags it was fetched with (title, artist?, album?, `durationSec`) plus `plain?`, `synced?`, `instrumental`, `fetchedAt`. A row is trusted only while those tags still match the track, so "Edit tags" or a retagged file makes it stale by itself — nothing has to invalidate anything.
+- No separate "not found" flag: no text and not instrumental **is** NotFound, the same mapping as `LrcLibResponse.toLyricsResult()`. NotFound is stored on purpose, or every restart would ask LRCLIB about the same track again.
+- The rules live as pure functions next to the entity so they can be unit-tested without Room: `LyricsTags` + `Track.lyricsTags()` (`durationSec` computed exactly as `fetchLyrics` sends it, so a row and a request can never disagree), `matches`, `toLyricsResult`, `isStaleNotFound` with `NOT_FOUND_RETRY_MS` = 30 days, and `LyricsResult.toCacheEntity`, which returns `null` for `Error` / `Loading` — that is where "an error is never stored" now lives. A `Track` could not be used in those tests: it carries `android.net.Uri`, which a plain JVM test has no.
+
+### Changed: the whole chain is one function
+- `loadLyrics(track, userLyricsDao, cacheDao, refresh = false)`: memory → `user_lyrics` → stored row → LRCLIB → store. Deliberately **not** wrapped in `withContext(Dispatchers.IO)` — `LyricsCache` is a plain map touched from the main thread only, Room switches to IO itself (`setQueryCoroutineContext`) and `fetchLyrics` has its own switch.
+- `NowPlayingScreen` lost its `loadUserLyrics` parameter in favour of `loadLyrics: suspend (Track) -> LyricsResult`, and its `produceState` body shrank to "show what the cache has, otherwise ask". The screen no longer knows the chain exists.
+- Fetch all calls it with `refresh = true` instead of its own `LyricsCache.remove` / `fetchLyrics` / `put` dance; `refresh` is also what gives a stored NotFound its retry.
+- Settings → Lyrics → "Clear lyrics cache" empties the table and calls the new `LyricsCache.clear()` — otherwise memory would keep serving what the database no longer holds.
+
+## 2026-12-24 — A picked cover names the album and spreads over it
+
+### Changed: picking a cover fills the album field
+- The MusicBrainz dialog's `onPick` now types the release group's title into the Album field. Into the **form**, not the database: Save still stores it as an ordinary correction and Cancel still drops it.
+- Singles are excluded (`type != "Single"`): a single is named after the song itself, which in an album tag is noise. EP and compilations are filled (a compilation's primary type is `Album` anyway).
+- Side effect, and a welcome one: the album takes part in the LRCLIB search, so the save drops the lyrics cache and the lyrics are fetched again with the corrected album.
+
+### Added: the cover spreads over the album's other tracks
+- After a cover picked from MusicBrainz is saved, `release?release-group=<mbid>&inc=recordings` brings the track list of **all** editions (so a deluxe edition's bonus tracks count as part of the album), `parseReleaseTrackTitles` collects track titles and recording titles (editions rename tracks: "Lull" / "Lull (remastered)") and dedupes them.
+- Matching is by the track list rather than by the album tag, because a missing or wrong album tag is exactly the situation here. The artist is compared through **our own** tags on both sides, which sidesteps the 杏里/Anri problem; titles through `titleKey` — lowercase with punctuation and spaces stripped (`[^\p{L}\p{N}]+`), other scripts untouched.
+- The image is already on disk, so the extra tracks need one `custom_artwork` row each (several rows may share one file). Tracks that already carry a custom cover of their own are skipped: an explicit choice is never overwritten — "Apply to whole album" remains the way to overrule that.
+- A failed request says nothing, since the cover itself is already saved; a success reports "Cover applied to N more tracks".
+
+### Known issues / next steps
+- **Next session's first topic:** custom covers in the backup — the last open item of 0.4. Open question: base64 inside the JSON (a fat file) or changing the backup format to a zip with the images beside it.
+- If the activity is killed behind the system delete dialog, the observed `customArtwork` list may still be empty when the cleanup runs, so the row goes but its file stays orphaned in `filesDir/artwork`; closing that honestly needs a `CustomArtworkDao` query by `trackId`.
+- Writing corrections into the audio file itself stays deferred to 0.6 (TagLib through a file descriptor; whether KTagLib builds with our NDK is still unscouted).
+- `ArtworkStorage.save` still copies a picked photo whole, without downscaling.
