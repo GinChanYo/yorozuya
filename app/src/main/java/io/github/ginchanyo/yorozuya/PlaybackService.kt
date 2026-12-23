@@ -57,6 +57,8 @@ class PlaybackService : MediaSessionService() {
         // Public (no "private"): PlayerState sends this command, so both sides share one spelling
         const val CMD_PAUSE_AT_END = "SET_PAUSE_AT_END"
         const val ARG_ENABLED = "enabled"
+        const val CMD_FORGET_TRACK = "FORGET_TRACK"
+        const val ARG_TRACK_ID = "trackId"
     }
 
     // 0 until n - range 0...n-1 (n excluded); map -> LINQ Select; result e.g. "12,57,103"
@@ -159,6 +161,8 @@ class PlaybackService : MediaSessionService() {
     private val stopCommand = SessionCommand("ACTION_STOP", Bundle.EMPTY)
     // Lyrics editor: pause at the end of the current track instead of moving to the next one
     private val pauseAtEndCommand = SessionCommand(CMD_PAUSE_AT_END, Bundle.EMPTY)
+    // Removes a forgotten/deleted track from the live queue, shuffle history, and persisted prefs
+    private val forgetTrackCommand = SessionCommand(CMD_FORGET_TRACK, Bundle.EMPTY)
     private lateinit var player: ExoPlayer
     private var mediaSession: MediaSession? = null
 
@@ -334,6 +338,7 @@ class PlaybackService : MediaSessionService() {
                 .buildUpon()
                 .add(stopCommand)
                 .add(pauseAtEndCommand)
+                .add(forgetTrackCommand)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -359,6 +364,24 @@ class PlaybackService : MediaSessionService() {
                 pauseAtEndCommand.customAction -> {
                     val enabled = args.getBoolean(ARG_ENABLED, false)
                     player.pauseAtEndOfMediaItems = enabled
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                forgetTrackCommand.customAction -> {
+                    val id = args.getLong(ARG_TRACK_ID, -1L)
+                    val mediaId = id.toString()
+                    val index = readItems(session.player).indexOfFirst { it.mediaId == mediaId }
+                    if (index >= 0) {
+                        session.player.removeMediaItem(index)
+                    }
+                    originalOrder = originalOrder.filterNot { it.mediaId == mediaId }
+                    if (session.player.mediaItemCount == 0) {
+                        prefs.edit()
+                            .remove(KEY_QUEUE)
+                            .remove(KEY_ORIGINAL)
+                            .apply()
+                    } else {
+                        saveState()
+                    }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }

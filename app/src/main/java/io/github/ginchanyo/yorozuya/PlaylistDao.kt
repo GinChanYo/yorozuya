@@ -71,4 +71,7 @@ interface PlaylistDao {
             setPosition(playlistId, trackId, index)
         }
     }
+
+    @Query("DELETE FROM playlist_tracks WHERE trackId = :trackId")
+    suspend fun removeTrackEverywhere(trackId: Long)
 }

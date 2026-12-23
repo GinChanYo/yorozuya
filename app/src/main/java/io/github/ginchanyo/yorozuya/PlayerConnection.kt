@@ -179,6 +179,16 @@ class PlayerState(private val prefs: SharedPreferences) {
         )
     }
 
+    // Asks the service to drop a deleted track from the queue. Goes through the service and not through
+    // controller.removeMediaItem, because only the service holds originalOrder (the pre-shuffle order):
+    // without clearing it there too, turning shuffle off would bring the deleted file back
+    fun forgetTrack(trackId: Long) {
+        controller?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_FORGET_TRACK, Bundle.EMPTY),
+            bundleOf(PlaybackService.ARG_TRACK_ID to trackId)
+        )
+    }
+
     // Exact position right now; "position" is polled and may be up to 100 ms old
     fun currentPositionNow(): Long = controller?.currentPosition ?: position
 }

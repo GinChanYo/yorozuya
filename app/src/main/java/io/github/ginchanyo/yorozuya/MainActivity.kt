@@ -1,14 +1,17 @@
 package io.github.ginchanyo.yorozuya
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -208,6 +211,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         library.filter(allTracks)
     }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
+    // Track being deleted from the device, kept while the system's confirmation dialog is on top.
+    // rememberSaveable and a bare id, not a Track: the system may kill the activity behind that dialog,
+    // and only Bundle-able values come back afterwards - everything the cleanup needs is the id anyway
+    var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Searched in allTracks, not filtered tracks: the playing song must show even if it's outside selected folders
     val currentTrack = allTracks.firstOrNull { it.id == player.currentTrackId }
 
@@ -417,6 +424,36 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         lyricsFolder.uri?.let(releaseFolder)
         context.contentResolver.takePersistableUriPermission(uri, folderFlags)
         lyricsFolder.update(uri)
+    }
+
+    // Result of the system's delete dialog (MediaStore.createDeleteRequest). The file is already gone by now,
+    // so this only cleans up after it: queue, caches and every row of ours that pointed at the track
+    val deleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val id = pendingDeleteId ?: return@rememberLauncherForActivityResult
+        pendingDeleteId = null
+        // The user pressed Cancel in the system dialog - nothing was deleted
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+
+        // Only the service knows originalOrder, hence the custom command (see PlaybackService.onCustomCommand)
+        player.forgetTrack(id)
+        // No MediaStore re-query: allTracks and everything downstream recompute from rawTracks
+        rawTracks = rawTracks.filterNot { it.id == id }
+        LyricsCache.remove(id)
+
+        // Read before the row is gone; a file shared with the rest of the album stays (deleteIfUnused)
+        val artworkFile = customArtwork.firstOrNull { it.trackId == id }?.fileName
+        scope.launch {
+            customArtworkDao.remove(id)
+            artworkFile?.let { ArtworkStorage.deleteIfUnused(context, customArtworkDao, it) }
+            trackOverrideDao.remove(id)
+            userLyricsDao.remove(id)
+            lyricsOffsetDao.remove(id)
+            favoriteDao.remove(id)
+            playlistDao.removeTrackEverywhere(id)
+            showMessage("Deleted")
+        }
     }
 
     val clearLyricsFolder: () -> Unit = {
@@ -825,7 +862,14 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                         actionTrack = null
                         editTagsTrackId = track.id
                     },
-                    onDismiss = { actionTrack = null }
+                    onDelete = {
+                        pendingDeleteId = track.id
+                        actionTrack = null
+                        // The system asks for confirmation itself and names the file, so no dialog of our own
+                        val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(track.uri))
+                        deleteLauncher.launch(IntentSenderRequest.Builder(request).build())
+                    },
+                    onDismiss = { actionTrack = null },
                 )
             }
             // Local copy: editTagsTrackId is a delegated var, smart cast doesn't work on it.
