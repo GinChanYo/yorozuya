@@ -303,6 +303,12 @@ fun EditTagsDialog(
             onPick = { candidate ->
                 pickedUri = coverArtUrl(candidate.mbid, 500).toUri()
                 pickedMbid = candidate.mbid
+                // A release group's title is the album's name, so picking its cover fills the field too -
+                // the value is only typed into the form, Save is still what stores it, Cancel still drops it.
+                // Singles are named after the song itself, which in an album tag is just noise
+                if (!candidate.type.equals("Single", ignoreCase = true)) {
+                    album = candidate.title
+                }
                 removeCover = false
                 showCoverSearch = false
             },

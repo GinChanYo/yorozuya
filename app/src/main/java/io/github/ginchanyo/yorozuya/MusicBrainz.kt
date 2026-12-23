@@ -145,6 +145,34 @@ private data class MbLabel(
     val name: String? = null,
 )
 
+// Track list of a release group: every edition (release) carries its media, every medium its tracks.
+// A track's own title can differ from the recording's ("Airbag (remastered)"), so both are collected
+@Serializable
+private data class MbReleaseTracksResponse(
+    val releases: List<MbReleaseTracks> = emptyList(),
+)
+
+@Serializable
+private data class MbReleaseTracks(
+    val media: List<MbMedium> = emptyList(),
+)
+
+@Serializable
+private data class MbMedium(
+    val tracks: List<MbTrack> = emptyList(),
+)
+
+@Serializable
+private data class MbTrack(
+    val title: String = "",
+    val recording: MbRecordingTitle? = null,
+)
+
+@Serializable
+private data class MbRecordingTitle(
+    val title: String = "",
+)
+
 // One search result for the cover grid. year - first 4 chars of first-release-date; type - "Album", "Single", ...
 data class CoverCandidate(
     val mbid: String,
@@ -180,6 +208,11 @@ data class ReleaseInfo(
     val primaryType: String?,
     val genre: String?,
 )
+
+sealed interface TrackTitlesResult {
+    data class Success(val titles: List<String>) : TrackTitlesResult
+    data class Error(val message: String) : TrackTitlesResult
+}
 
 sealed interface ReleaseInfoResult {
     data class Success(val info: ReleaseInfo) : ReleaseInfoResult
@@ -349,6 +382,32 @@ private fun browseReleasesUrl(releaseGroupMbid: String): HttpUrl =
         .addQueryParameter("fmt", "json")
         .build()
 
+// Same browse endpoint as above, asking for the track lists instead of the labels. All editions at once:
+// a deluxe edition's bonus tracks belong to the album just as much as the original ten
+private fun browseReleaseTracksUrl(releaseGroupMbid: String): HttpUrl =
+    "https://musicbrainz.org/ws/2/release".toHttpUrl().newBuilder()
+        .addQueryParameter("release-group", releaseGroupMbid)
+        .addQueryParameter("inc", "recordings")
+        .addQueryParameter("limit", BROWSE_LIMIT.toString())
+        .addQueryParameter("fmt", "json")
+        .build()
+
+// Every distinct song title of a release group, across all its editions
+fun parseReleaseTrackTitles(body: String): List<String> =
+    mbJson.decodeFromString<MbReleaseTracksResponse>(body)
+        .releases
+        .flatMap { release -> release.media }
+        .flatMap { medium -> medium.tracks }
+        .flatMap { track -> listOf(track.title, track.recording?.title.orEmpty()) }
+        .filter { it.isNotBlank() }
+        .distinct()
+
+// Key for comparing a file's title with a MusicBrainz one: case, spaces and punctuation differ far too often
+// ("Paranoid Android" / "paranoid android" / "Paranoid-Android"), everything else is left alone so that
+// titles in any script still compare correctly
+fun titleKey(title: String): String =
+    title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+
 // One attempt: waits out the rest of the 1 s interval, sends, and hands back the body.
 // null = 503, the only answer worth retrying; anything else fails for good.
 // elapsedRealtime - monotonic ms since boot; currentTimeMillis can jump backwards on a clock sync
@@ -457,6 +516,12 @@ suspend fun browseArtistReleaseGroups(artistMbid: String): CoverSearchResult =
         val body = mbGet(browseReleaseGroupUrl(artistMbid))
         val items = sortDiscography(parseReleaseGroups(body))
         CoverSearchResult.Success(items, CoverSearchStep.ARTIST)
+    }
+
+// Song titles of a release group, for spreading a picked cover over the artist's other tracks of that album
+suspend fun fetchReleaseTrackTitles(mbid: String): TrackTitlesResult =
+    mbSafe(error = TrackTitlesResult::Error) {
+        TrackTitlesResult.Success(parseReleaseTrackTitles(mbGet(browseReleaseTracksUrl(mbid))))
     }
 
 // Fetches release-group metadata (genres, type, first-release-date) and earliest edition details

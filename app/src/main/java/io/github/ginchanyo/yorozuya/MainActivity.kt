@@ -226,6 +226,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     val trackReleaseInfoDao = remember { YorozuyaDatabase.get(context).trackReleaseInfoDao() }
 
     val userLyricsDao = remember { YorozuyaDatabase.get(context).userLyricsDao() }
+    // Lyrics downloaded from LRCLIB, so a known track needs no network next time
+    val lrcLibLyricsDao = remember { YorozuyaDatabase.get(context).lrcLibLyricsDao() }
     val lyricsOffsetDao = remember { YorozuyaDatabase.get(context).lyricsOffsetDao() }
     // Lyrics offset of the playing track, null = no row (offset 0).
     // Keyed by the track id: without the key the Flow of the first track would stay subscribed forever.
@@ -274,6 +276,34 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }
 
+    // Bonus after a cover picked from MusicBrainz: the same image for the artist's other songs that belong to
+    // the same release. The release's track list comes from MusicBrainz, because the album tag is exactly what
+    // tends to be missing or wrong here; titles are compared through titleKey (case and punctuation differ a lot).
+    // The image file is already on disk, so the extra tracks need one row each - several rows may share one file.
+    // Tracks that already have a cover of their own are left alone: an explicit choice is never overwritten
+    val spreadCoverOverAlbum: suspend (Track, List<Long>, String, String) -> Unit = { track, ids, mbid, fileName ->
+        when (val titles = fetchReleaseTrackTitles(mbid)) {
+            // The cover itself is already saved; a failed bonus does not deserve a message of its own
+            is TrackTitlesResult.Error -> Unit
+            is TrackTitlesResult.Success -> {
+                val wanted = titles.titles.map { titleKey(it) }.toSet()
+                val extraIds = allTracks
+                    .filter { other ->
+                        other.id !in ids &&
+                                other.customArtwork == null &&
+                                other.artist.equals(track.artist, ignoreCase = true) &&
+                                titleKey(other.title) in wanted
+                    }
+                    .map { it.id }
+                if (extraIds.isNotEmpty()) {
+                    customArtworkDao.setAll(extraIds.map { CustomArtworkEntity(it, fileName) })
+                    val plural = if (extraIds.size == 1) "track" else "tracks"
+                    showMessage("Cover applied to ${extraIds.size} more $plural")
+                }
+            }
+        }
+    }
+
     // Save of the "Edit tags & cover" dialog. entity null = no tag corrections left (Reset or every field back to
     // the file tag) -> row deleted; tags are written only when changed. cover null = cover untouched.
     // The Flows bring the new tags and covers into allTracks by themselves
@@ -319,16 +349,22 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                         .distinct()
 
                     try {
-                        if (cover.uri != null) {
+                        // Null when the cover was removed; otherwise the file every row below points at
+                        val savedName = if (cover.uri != null) {
                             // Copy first, rows second: a failed copy leaves the old cover in place
                             val name = ArtworkStorage.save(context, cover.uri)
                             customArtworkDao.setAll(ids.map { CustomArtworkEntity(it, name) })
+                            name
                         } else {
                             customArtworkDao.removeAll(ids)
+                            null
                         }
                         // A file still used by other tracks (album) stays
                         oldFiles.forEach { fileName ->
                             ArtworkStorage.deleteIfUnused(context, customArtworkDao, fileName)
+                        }
+                        if (savedName != null && cover.releaseGroupMbid != null) {
+                            spreadCoverOverAlbum(track, ids, cover.releaseGroupMbid, savedName)
                         }
                     } catch (e: IOException) {
                         showMessage("Couldn't save the image")
@@ -468,6 +504,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             trackOverrideDao.remove(id)
             trackReleaseInfoDao.remove(id)
             userLyricsDao.remove(id)
+            lrcLibLyricsDao.remove(id)
             lyricsOffsetDao.remove(id)
             favoriteDao.remove(id)
             playlistDao.removeTrackEverywhere(id)
@@ -482,6 +519,16 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
     // Display name of the folder; recomputed only when the Uri changes (key of remember).
     // null = not set; a set folder whose name can't be read is shown as unavailable (still clearable)
+    // Settings -> "Clear lyrics cache": the table and the memory copy go together, or the app would keep
+    // showing what it no longer stores
+    val clearLyricsCache: () -> Unit = {
+        scope.launch {
+            lrcLibLyricsDao.clear()
+            LyricsCache.clear()
+            showMessage("Lyrics cache cleared")
+        }
+    }
+
     val lyricsFolderName = remember(lyricsFolder.uri) {
         lyricsFolder.uri?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
     }
@@ -602,9 +649,9 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 // null in the cache = not loaded yet or the last try failed (Error isn't cached)
                 val cachedLyrics = LyricsCache.get(track.id)
                 if (cachedLyrics !is LyricsResult.Found && cachedLyrics !is LyricsResult.Instrumental) {
-                    LyricsCache.remove(track.id)
-                    val result = fetchLyrics(track)
-                    LyricsCache.put(track.id, result)
+                    // refresh = true: skips both caches, so a stored "nothing found" gets another try.
+                    // loadLyrics writes the answer into memory and the table itself
+                    val result = loadLyrics(track, userLyricsDao, lrcLibLyricsDao, refresh = true)
                     lyricsReload++
                     val lyricsMessage = when (result) {
                         is LyricsResult.Found -> "Lyrics found"
@@ -837,7 +884,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 lyricsFolderName = lyricsFolderName,
                 // null - no initial location, the picker opens wherever it wants
                 onPickLyricsFolder = { folderLauncher.launch(null) },
-                onClearLyricsFolder = clearLyricsFolder
+                onClearLyricsFolder = clearLyricsFolder,
+                onClearLyricsCache = clearLyricsCache,
             )
             else when (currentTab) {
                 Tab.QUEUE -> QueueScreen(
@@ -869,7 +917,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     onShowInfo = { infoTrackId = currentTrack?.id },
                     showLyrics = showLyrics,
                     onToggleLyrics = { showLyrics = !showLyrics },
-                    loadUserLyrics = { id -> userLyricsDao.get(id) },
+                    loadLyrics = { t -> loadLyrics(t, userLyricsDao, lrcLibLyricsDao) },
                     background = themeSettings.nowBackground,
                     onToggleFavorite = { currentTrack?.let { toggleFavorite(it.id) } },
                     fetching = fetching,

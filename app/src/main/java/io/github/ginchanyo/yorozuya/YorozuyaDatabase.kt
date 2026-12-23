@@ -18,8 +18,9 @@ import kotlinx.coroutines.Dispatchers
         TrackOverrideEntity::class,
         CustomArtworkEntity::class,
         TrackReleaseInfoEntity::class,
+        LrcLibLyricsEntity::class,
     ],
-    version = 9,
+    version = 10,
     // Whole upgrade chain: an installation on any older version is migrated step by step.
     // 2->3: position column in favorites (for reordering)
     // 3->4: lyrics_offsets table
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
     // 6->7: custom_artwork table
     // 7->8: albumArtist + genre columns in track_overrides
     // 8->9: track_release_info table
+    // 9->10: lrclib_lyrics table (offline lyrics)
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -37,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 7, to = 8),
         AutoMigration(from = 8, to = 9),
+        AutoMigration(from = 9, to = 10),
     ]
 )
 abstract class YorozuyaDatabase : RoomDatabase() {
@@ -47,6 +50,7 @@ abstract class YorozuyaDatabase : RoomDatabase() {
     abstract fun trackOverrideDao(): TrackOverrideDao
     abstract fun customArtworkDao(): CustomArtworkDao
     abstract fun trackReleaseInfoDao(): TrackReleaseInfoDao
+    abstract fun lrcLibLyricsDao(): LrcLibLyricsDao
 
     companion object {
         @Volatile

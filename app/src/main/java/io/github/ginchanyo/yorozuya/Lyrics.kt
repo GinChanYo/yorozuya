@@ -73,6 +73,50 @@ object LyricsCache {
     fun remove(trackId: Long) {
         cache.remove(trackId)
     }
+
+    // Settings -> "Clear lyrics cache": without this the memory would keep serving what the table no longer has
+    fun clear() {
+        cache.clear()
+    }
+}
+
+// The whole lyrics chain in one place: memory -> the user's own lyrics -> the stored LRCLIB answer -> the network.
+// Deliberately not wrapped in withContext(Dispatchers.IO): LyricsCache is a plain map touched from the main
+// thread only, Room switches to IO by itself (setQueryCoroutineContext) and fetchLyrics has its own withContext.
+// refresh = true (Fetch all) skips the memory and the stored row - but never the user's lyrics, which always win
+suspend fun loadLyrics(
+    track: Track,
+    userLyricsDao: UserLyricsDao,
+    cacheDao: LrcLibLyricsDao,
+    refresh: Boolean = false,
+): LyricsResult {
+    if (!refresh) {
+        LyricsCache.get(track.id)?.let { return it }
+    }
+
+    val user = userLyricsDao.get(track.id)
+    if (user != null) {
+        val userResult = LyricsResult.Found(plain = user.plain, synced = user.synced)
+        LyricsCache.put(track.id, userResult)
+        return userResult
+    }
+
+    val tags = track.lyricsTags()
+    if (!refresh) {
+        val stored = cacheDao.get(track.id)
+        // A row whose tags no longer match the track is simply ignored here and overwritten below
+        if (stored != null && stored.matches(tags) && !stored.isStaleNotFound(System.currentTimeMillis())) {
+            val storedResult = stored.toLyricsResult()
+            LyricsCache.put(track.id, storedResult)
+            return storedResult
+        }
+    }
+
+    val fetched = fetchLyrics(track)
+    LyricsCache.put(track.id, fetched)
+    // null for an Error: both caches keep the same rule, so one lost connection never sticks to the track
+    fetched.toCacheEntity(tags, System.currentTimeMillis())?.let { cacheDao.set(it) }
+    return fetched
 }
 
 // Maps an LRCLIB track payload to a domain LyricsResult, treating blank lyrics as absent

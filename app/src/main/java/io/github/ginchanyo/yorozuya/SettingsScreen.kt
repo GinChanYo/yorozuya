@@ -52,6 +52,7 @@ fun SettingsScreen(
     lyricsFolderName: String?,
     onPickLyricsFolder: () -> Unit,
     onClearLyricsFolder: () -> Unit,
+    onClearLyricsCache: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -76,7 +77,8 @@ fun SettingsScreen(
             LyricsSettings(
                 lyricsFolderName = lyricsFolderName,
                 onPickFolder = onPickLyricsFolder,
-                onClearFolder = onClearLyricsFolder
+                onClearFolder = onClearLyricsFolder,
+                onClearCache = onClearLyricsCache
             )
         }
         SettingsSection("Backup") { BackupSettings(onImport, onExport) }
@@ -206,7 +208,8 @@ fun LibrarySettings(stats: LibraryStats) {
 fun LyricsSettings(
     lyricsFolderName: String?,
     onPickFolder: () -> Unit,
-    onClearFolder: () -> Unit
+    onClearFolder: () -> Unit,
+    onClearCache: () -> Unit
 ) {
     ListItem(
         headlineContent = { Text("Lyrics folder") },
@@ -228,5 +231,17 @@ fun LyricsSettings(
             }
         },
         modifier = Modifier.clickable(onClick = onPickFolder)
+    )
+    // Downloaded lyrics are kept per track; dropping them only costs another download
+    ListItem(
+        headlineContent = { Text("Clear lyrics cache") },
+        supportingContent = { Text("Downloaded lyrics will be fetched again") },
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_clear_all),
+                contentDescription = null
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClearCache)
     )
 }

@@ -70,7 +70,8 @@ fun NowPlayingScreen(
     onOffsetChange: (Long) -> Unit,
     onEditLyrics: () -> Unit,
     onEditTags: () -> Unit,
-    loadUserLyrics: suspend (Long) -> UserLyricsEntity?,
+    // The whole chain (memory, user lyrics, stored answer, LRCLIB) lives in loadLyrics; the screen only asks
+    loadLyrics: suspend (Track) -> LyricsResult,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
     onShowInfo: () -> Unit,
@@ -126,18 +127,8 @@ fun NowPlayingScreen(
         // The key restarts only the coroutine, the state keeps the previous track's value.
         // Reset it, or the old lyrics stay on screen until the new ones arrive
         value = LyricsResult.Loading
-        // Back on the main thread after fetchLyrics, so touching LyricsCache here is safe
-        val user = loadUserLyrics(track.id)
-        // User lyrics saved from the editor win over LRCLIB
-        if (user != null) {
-            val userResult = LyricsResult.Found(plain = user.plain, synced = user.synced)
-            LyricsCache.put(track.id, userResult)
-            value = userResult
-            return@produceState
-        }
-        val result = fetchLyrics(track)
-        LyricsCache.put(track.id, result)
-        value = result
+        // loadLyrics fills both caches itself, so there is nothing left to do with the answer but show it
+        value = loadLyrics(track)
     }
     val hasSynced = (lyrics as? LyricsResult.Found)?.synced != null
 

@@ -331,4 +331,50 @@ class MusicBrainzTest {
         assertEquals(listOf("45"), items.filterByType(ReleaseTypeFilter.SINGLE).map { it.title })
         assertEquals(listOf("Mini"), items.filterByType(ReleaseTypeFilter.EP).map { it.title })
     }
+
+    @Test
+    fun `track titles of all editions are collected and deduped`() {
+        val body = """
+            {
+              "release-count": 2,
+              "releases": [
+                {
+                  "media": [
+                    {
+                      "tracks": [
+                        { "number": "1", "title": "Airbag", "recording": { "title": "Airbag" } },
+                        { "number": "2", "title": "Paranoid Android", "recording": { "title": "Paranoid Android" } }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "media": [
+                    { "tracks": [ { "number": "1", "title": "Airbag" } ] },
+                    { "tracks": [ { "number": "1", "title": "Lull", "recording": { "title": "Lull (remastered)" } } ] }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val titles = parseReleaseTrackTitles(body)
+
+        // Both the track's own title and the recording's are kept: editions rename tracks
+        assertEquals(listOf("Airbag", "Paranoid Android", "Lull", "Lull (remastered)"), titles)
+    }
+
+    @Test
+    fun `a release without media parses to an empty list`() {
+        assertEquals(emptyList<String>(), parseReleaseTrackTitles("""{ "releases": [ { } ] }"""))
+    }
+
+    @Test
+    fun `title keys ignore case, spaces and punctuation`() {
+        assertEquals(titleKey("Paranoid Android"), titleKey("paranoid-android"))
+        assertEquals(titleKey("Let It Be!"), titleKey("let it be"))
+        // Different songs still differ, and non-latin titles survive
+        assertTrue(titleKey("Airbag") != titleKey("Lull"))
+        assertEquals("\u30aa\u30ea\u30d3\u30a2\u306e\u6728", titleKey("\u30aa\u30ea\u30d3\u30a2\u306e\u6728"))
+    }
 }
