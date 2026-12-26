@@ -377,4 +377,46 @@ class MusicBrainzTest {
         assertTrue(titleKey("Airbag") != titleKey("Lull"))
         assertEquals("\u30aa\u30ea\u30d3\u30a2\u306e\u6728", titleKey("\u30aa\u30ea\u30d3\u30a2\u306e\u6728"))
     }
+
+    // Release info: the shape checked against the live API on 2026-12-23 (release-group?inc=genres and
+    // release?release-group=..&inc=labels). The earliest dated edition wins, an undated one never does
+    @Test
+    fun parseReleaseInfo_takesEarliestEditionAndTopGenre() {
+        val group = """
+            {"primary-type":"Album","first-release-date":"1997-05-21",
+             "genres":[{"name":"rock","count":5},{"name":"alternative rock","count":9},{"name":"","count":20}]}
+        """.trimIndent()
+        val releases = """
+            {"releases":[
+              {"date":"1997-06-16","country":"GB","label-info":[{"label":{"name":"Parlophone"}}]},
+              {"date":"1997-05-21","country":"JP","label-info":[{"label":null},{"label":{"name":"Toshiba EMI"}}]},
+              {"date":"","country":"XW"}
+            ]}
+        """.trimIndent()
+
+        val info = parseReleaseInfo(group, releases)
+
+        assertEquals("1997-05-21", info.date)
+        assertEquals("JP", info.country)
+        // The first label-info entry has no label; the first named one is taken
+        assertEquals("Toshiba EMI", info.label)
+        assertEquals("Album", info.primaryType)
+        // A blank genre name is ignored even with the most votes
+        assertEquals("alternative rock", info.genre)
+    }
+
+    @Test
+    fun parseReleaseInfo_withoutEditionsFallsBackToTheGroup() {
+        val group = """{"primary-type":"","first-release-date":"2001-01-01","genres":[]}"""
+        val releases = """{"releases":[]}"""
+
+        val info = parseReleaseInfo(group, releases)
+
+        assertEquals("2001-01-01", info.date)
+        assertNull(info.country)
+        assertNull(info.label)
+        // Blank type and no genres come back as null, not as ""
+        assertNull(info.primaryType)
+        assertNull(info.genre)
+    }
 }
