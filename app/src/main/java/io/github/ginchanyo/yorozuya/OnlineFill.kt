@@ -70,13 +70,15 @@ suspend fun fillReleaseInfo(db: YorozuyaDatabase, track: Track, currentGenre: St
 data class FetchAllResult(val message: String, val lyricsReloaded: Boolean)
 
 // "Fetch all" on Now: fills only what the track is missing, never replaces.
-// Cover - only without any (no custom, no embedded / cover.jpg). Lyrics - only when not Found / Instrumental
+// Cover - only without any (no custom, no embedded / cover.jpg) or when the file's cover is hidden.
+// Lyrics - only when not Found / Instrumental
 // (e.g. there was no network last time). One snackbar line with the outcome
 suspend fun fetchAllMissing(context: Context, db: YorozuyaDatabase, track: Track): FetchAllResult {
     // Outcome pieces, joined into one message; += on a MutableList is add()
     val parts = mutableListOf<String>()
 
-    if (track.customArtwork == null && !hasFileArtwork(context, track.uri)) {
+    // A hidden cover counts as missing: hiding a wrong file cover is how the user asks for a fresh one
+    if (track.customArtwork == null && (track.artworkHidden || !hasFileArtwork(context, track.uri))) {
         parts += fetchMissingCover(context, db, track)
     }
 

@@ -76,7 +76,9 @@ private enum class ThumbState {
 // "Find cover" over Edit tags & cover: MusicBrainz search, a grid of Cover Art Archive thumbnails,
 // a tap picks one (onPick). Fields instead of Lucene syntax. Successful answers are cached for the life of
 // the dialog, so going back to a query already seen costs nothing and ignores the cooldown.
-// Race conditions are closed by the loading/cooldown guard rather than manual job cancellation
+// Race conditions are closed by the loading/cooldown guard rather than manual job cancellation.
+// Nothing is sent on open: the fields come prefilled from the tags, and tags are often wrong exactly here
+// (a placeholder album like "New Music Folder" would only find a wrong release) - the user checks them first
 @Composable
 fun CoverSearchDialog(
     initialAlbum: String,
@@ -205,13 +207,6 @@ fun CoverSearchDialog(
         }
     }
 
-    // Unit key - runs once, when the dialog appears
-    LaunchedEffect(Unit) {
-        if (initialAlbum.isNotBlank() || initialTitle.isNotBlank()) {
-            triggerAlbumSearch()
-        }
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Search cover") },
@@ -265,7 +260,16 @@ fun CoverSearchDialog(
                         CircularProgressIndicator()
                     }
                 } else when (mode) {
-                    CoverSearchMode.ALBUM -> CoverResults(result, onPick)
+                    // Before the first search: a hint instead of an empty space under the fields
+                    CoverSearchMode.ALBUM -> if (result == null) {
+                        Text(
+                            text = "Check the fields, then press Search",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        CoverResults(result, onPick)
+                    }
                     // One artist chosen -> their covers, otherwise the artists to choose from
                     CoverSearchMode.ARTIST -> if (chosenArtist == null) {
                         ArtistResults(artists) { candidate -> openArtist(candidate) }

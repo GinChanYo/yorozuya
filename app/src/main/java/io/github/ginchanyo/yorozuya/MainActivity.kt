@@ -140,13 +140,16 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // User-picked covers, same pattern
     val customArtworkDao = remember { YorozuyaDatabase.get(context).customArtworkDao() }
     val customArtwork by remember { customArtworkDao.observeAll() }.collectAsState(initial = emptyList())
+    // Tracks whose cover from the files is hidden, same pattern
+    val hiddenArtworkIds by remember { db.hiddenArtworkDao().observeIds() }.collectAsState(initial = emptyList())
 
     // Library with the corrections and custom covers applied. Everything below reads this, so lists, Now, LRCLIB
     // and new queues get them for free. Nothing to apply -> the same list object, nothing downstream recomputes
-    val allTracks = remember(rawTracks, overrides, customArtwork) {
+    val allTracks = remember(rawTracks, overrides, customArtwork, hiddenArtworkIds) {
         rawTracks
             .withOverrides(overrides)
             .withCustomArtwork(customArtwork, ArtworkStorage.dir(context))
+            .withHiddenArtwork(hiddenArtworkIds)
     }
     // Declared right here: lambdas below (onEditSave) read it, and a local val must exist before it's used
     val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }

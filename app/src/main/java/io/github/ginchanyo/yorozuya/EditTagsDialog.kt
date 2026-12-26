@@ -30,20 +30,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 
-// Cover change from the dialog, applied on Save. uri = picked image (copied into app storage on Save),
-// null = remove the custom cover (back to embedded / cover.jpg). wholeAlbum - the same for every track of the album
+// Cover change from the dialog, applied on Save to one track or (wholeAlbum) every track of its album.
+// newCover - picked image, copied into app storage on Save (replaces a custom cover); removeCustom - drop the
+// custom cover; hideFileCover - true = hide the cover from the files, false = show it again, null = untouched.
+// releaseGroupMbid - where a MusicBrainz pick came from. The custom cover and the hidden flag are independent
 data class CoverEdit(
-    val uri: Uri?,
+    val newCover: Uri? = null,
+    val removeCustom: Boolean = false,
+    val hideFileCover: Boolean? = null,
     val wholeAlbum: Boolean,
-    val releaseGroupMbid: String? = null
+    val releaseGroupMbid: String? = null,
 )
 
 // "Edit tags & cover": corrections stored in Room (track_overrides + custom artwork), the audio file is never touched.
@@ -77,6 +83,8 @@ fun EditTagsDialog(
     // Cover state: picked image (not saved yet), ✕ pressed, "whole album" checkbox. Uri is Parcelable -> saveable
     var pickedUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var removeCover by rememberSaveable { mutableStateOf(false) }
+    // Whether the cover from the files will be hidden after Save; starts as it is now
+    var hidden by rememberSaveable { mutableStateOf(current.artworkHidden) }
     var applyToAlbum by rememberSaveable { mutableStateOf(false) }
     // MusicBrainz search dialog open
     var showCoverSearch by rememberSaveable { mutableStateOf(false) }
@@ -95,11 +103,22 @@ fun EditTagsDialog(
         }
     }
 
-    // Thumbnail shows what Save would give: picked image, or after ✕ the file's own art, or the current cover
-    val previewModel: Any = pickedUri ?: if (removeCover) TrackArtwork(current.uri) else current.artworkModel()
-    // ✕ only when there is something to remove: a picked image or a saved custom cover
-    val showClearCover = pickedUri != null || (current.customArtwork != null && !removeCover)
-    val hasCoverChange = pickedUri != null || removeCover
+    // Whether the files hold a cover at all (embedded or cover.jpg) - only then is there something to hide.
+    // Asked once per track: loadThumbnail is disk work, hasFileArtwork runs it on IO
+    val context = LocalContext.current
+    val hasFileArt by produceState(initialValue = false, current.uri) {
+        value = hasFileArtwork(context, current.uri)
+    }
+
+    // The custom cover after Save: the picked image, else the saved one unless ✕ removed it
+    val customAfterSave: Any? = pickedUri ?: current.customArtwork.takeIf { !removeCover }
+    // Thumbnail shows what Save would give: the custom cover, else the file's own art - or ♪ when it's hidden
+    val previewModel: Any? = customAfterSave ?: if (hidden) null else TrackArtwork(current.uri)
+    // ✕ takes off the top layer: a picked image or the custom cover first; with neither, the cover from the files
+    val showClearCover = customAfterSave != null || (!hidden && hasFileArt)
+    // A hidden file cover can be brought back; it only matters while no custom cover sits on top of it
+    val showRestoreFileCover = customAfterSave == null && hidden
+    val hasCoverChange = pickedUri != null || removeCover || hidden != current.artworkHidden
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -115,14 +134,25 @@ fun EditTagsDialog(
                     previewModel = previewModel,
                     showClear = showClearCover,
                     onClear = {
-                        pickedUri = null
-                        removeCover = current.customArtwork != null
+                        if (customAfterSave != null) {
+                            // One tap drops both a pending pick and the saved custom cover under it
+                            pickedUri = null
+                            removeCover = current.customArtwork != null
+                        } else {
+                            hidden = true
+                        }
                     },
                     onFromPhone = {
                         pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onMusicBrainz = { showCoverSearch = true },
                 )
+
+                if (showRestoreFileCover) {
+                    TextButton(onClick = { hidden = false }) {
+                        Text("Show file cover")
+                    }
+                }
 
                 // Only with a pending cover change and an album of more than one track
                 if (hasCoverChange && albumSize > 1) {
@@ -154,10 +184,17 @@ fun EditTagsDialog(
                     // Nothing changed compared to what is shown -> no tag write, no lyrics re-fetch
                     val tagsChanged = !showsSameTags(override, original, current)
                     // Pending cover change -> CoverEdit; nothing touched -> null
-                    val cover = when {
-                        pickedUri != null -> CoverEdit(pickedUri, applyToAlbum, pickedMbid)
-                        removeCover -> CoverEdit(null, applyToAlbum)
-                        else -> null
+                    val cover = if (hasCoverChange) {
+                        CoverEdit(
+                            newCover = pickedUri,
+                            removeCustom = removeCover && pickedUri == null,
+                            hideFileCover = hidden.takeIf { it != current.artworkHidden },
+                            wholeAlbum = applyToAlbum,
+                            // Only with the pick it belongs to: ✕ on a MusicBrainz pick leaves pickedMbid behind
+                            releaseGroupMbid = pickedMbid.takeIf { pickedUri != null },
+                        )
+                    } else {
+                        null
                     }
                     if (!tagsChanged && cover == null) {
                         onDismiss()
@@ -186,9 +223,9 @@ fun EditTagsDialog(
         },
     )
 
-    // Opens over this dialog. Searches what the fields say now (a just-corrected album included);
-    // a blank album is no problem - the search falls back to the song (Song field). The pick goes into the same
-    // pickedUri as a phone image:
+    // Opens over this dialog, its fields prefilled with what this form says now (a just-corrected album
+    // included); the search itself starts only from its Search button. A blank album is no problem - the search
+    // falls back to the song (Song field). The pick goes into the same pickedUri as a phone image:
     // preview in the thumbnail, downloaded and saved on Save. 500px - enough for the Now screen
     if (showCoverSearch) {
         CoverSearchDialog(
@@ -222,10 +259,10 @@ private fun showsSameTags(override: TrackOverrideEntity?, original: Track, curre
             (override?.genre ?: original.genre) == current.genre
 
 // Cover row: thumbnail with ✕ in the corner, stacked source buttons on the right.
-// previewModel - what Save would give (Coil model: picked Uri, file or TrackArtwork)
+// previewModel - what Save would give (Coil model: picked Uri, file or TrackArtwork; null = ♪)
 @Composable
 private fun CoverRow(
-    previewModel: Any,
+    previewModel: Any?,
     showClear: Boolean,
     onClear: () -> Unit,
     onFromPhone: () -> Unit,

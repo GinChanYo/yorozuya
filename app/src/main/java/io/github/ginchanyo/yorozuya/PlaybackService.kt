@@ -200,20 +200,22 @@ class PlaybackService : MediaSessionService() {
             val library = loadTracks(this@PlaybackService)
             val db = YorozuyaDatabase.get(this@PlaybackService)
             val artworkDir = ArtworkStorage.dir(this@PlaybackService)
-            // combine emits whenever either flow changes, passing the latest value from both
+            // combine emits whenever any of the flows changes, passing the latest value from each
             combine(
                 db.trackOverrideDao().observeAll(),
                 db.customArtworkDao().observeAll(),
-            ) { overrides, artwork ->
-                // "a to b" = Pair(a, b): both lists travel as one value
-                overrides to artwork
+                db.hiddenArtworkDao().observeIds(),
+            ) { overrides, artwork, hidden ->
+                // Triple - Pair with a third slot: all three lists travel as one value
+                Triple(overrides, artwork, hidden)
             // collect - suspend loop over the Flow's values (C# "await foreach"); never ends by itself.
-            // (overrides, artwork) - destructuring: the Pair unpacked into two variables, like a C# tuple
-            }.collect { (overrides, artwork) ->
+            // (overrides, artwork, hidden) - destructuring: the Triple unpacked into variables, like a C# tuple
+            }.collect { (overrides, artwork, hidden) ->
                 // associateBy - list -> map by key (LINQ ToDictionary); key is a String like mediaId
                 val byId = library
                     .withOverrides(overrides)
                     .withCustomArtwork(artwork, artworkDir)
+                    .withHiddenArtwork(hidden)
                     .associateBy { it.id.toString() }
                 // Read the queue only now: it may have changed since the last emission
                 val items = readItems(player)

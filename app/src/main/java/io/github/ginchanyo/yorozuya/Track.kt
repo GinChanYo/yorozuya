@@ -22,6 +22,9 @@ data class Track(
     // Cover picked by the user (copy in filesDir/artwork), null = none. Filled by withCustomArtwork, not by
     // loadTracks: the default keeps every other place that builds a Track unchanged
     val customArtwork: File? = null,
+    // The user hid the cover from the files (hidden_artwork); a custom cover still shows over it.
+    // Filled by withHiddenArtwork, defaulted like customArtwork
+    val artworkHidden: Boolean = false,
     // Album-level artist and genre tags from MediaStore; defaulted to null so existing Track(...) call sites stay valid
     val albumArtist: String? = null,
     val genre: String? = null,
@@ -34,8 +37,11 @@ fun Track.toMediaItem(): MediaItem {
         .setTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
-        // Custom cover file if present, otherwise the audio file URI for TrackBitmapLoader (embedded art or cover.jpg)
-        .setArtworkUri(customArtwork?.let { Uri.fromFile(it) } ?: uri)
+        // Custom cover file if present; otherwise the audio file URI for TrackBitmapLoader (embedded art or
+        // cover.jpg); Uri.EMPTY for a hidden file cover. Not null there: any artworkUri set here makes Media3 drop
+        // the picture it extracted from the file (MediaMetadata.populate), and TrackBitmapLoader answers EMPTY
+        // with "no picture" - with null the embedded art would come back in the notification
+        .setArtworkUri(customArtwork?.let { Uri.fromFile(it) } ?: if (artworkHidden) Uri.EMPTY else uri)
         .build()
     return MediaItem.Builder()
         .setUri(uri)
@@ -77,10 +83,19 @@ fun List<Track>.withCustomArtwork(rows: List<CustomArtworkEntity>, dir: File): L
     }
 }
 
-// What Coil loads for this track: the custom file if any, else embedded art / cover.jpg via TrackArtworkFetcher.
-// Any (C# object): Coil accepts any model and picks the fetcher by its type - File is built in, TrackArtwork is ours.
-// The priority "custom > embedded > cover.jpg" lives in this one line
-fun Track.artworkModel(): Any = customArtwork ?: TrackArtwork(uri)
+// Hidden file covers applied on top of the library (same scheme as withOverrides); used by AppScaffold and the
+// service. No ids -> the same list object
+fun List<Track>.withHiddenArtwork(hiddenIds: List<Long>): List<Track> {
+    if (hiddenIds.isEmpty()) return this
+    val ids = hiddenIds.toSet()
+    return map { if (it.id in ids) it.copy(artworkHidden = true) else it }
+}
+
+// What Coil loads for this track: the custom file if any, else embedded art / cover.jpg via TrackArtworkFetcher;
+// null when the file's cover is hidden - nothing to load, the ♪ underneath stays.
+// Any? (C# object?): Coil accepts any model and picks the fetcher by its type - File is built in, TrackArtwork is ours.
+// The priority "custom > hidden > embedded > cover.jpg" lives in this one line
+fun Track.artworkModel(): Any? = customArtwork ?: if (artworkHidden) null else TrackArtwork(uri)
 
 // Tracks of the same album: same album and artist (the corrected tags, as shown). Artist too, so two different
 // "Greatest Hits" don't merge. Blank album -> only the track itself

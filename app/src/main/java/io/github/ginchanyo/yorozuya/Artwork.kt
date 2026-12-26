@@ -41,6 +41,12 @@ fun rememberArtwork(track: Track, sizePx: Int = 512): ImageBitmap? {
     // assigned to value, becomes state that screen observes. null at first, then image. Key model like in
     // LaunchedEffect: track or its cover changed, loading restarted
     return produceState<ImageBitmap?>(initialValue = null, model) {
+        // No model = the cover is hidden: nothing to load. Reset explicitly - on a key change the state
+        // keeps the previous track's cover otherwise
+        if (model == null) {
+            value = null
+            return@produceState
+        }
         val request = ImageRequest.Builder(context)
             .data(model)
             // Explicit size: execute() runs outside layout, Coil has no constraints to take it from
@@ -55,11 +61,12 @@ fun rememberArtwork(track: Track, sizePx: Int = 512): ImageBitmap? {
     }.value
 }
 
-// Small rounded cover used in list rows, the mini player, and dialogs; "♪" while loading or when unavailable.
-// size - how big it is on screen (dp). Decoded size isn't passed: Coil takes it from the layout constraints
+// Small rounded cover used in list rows, the mini player, and dialogs; "♪" while loading, when unavailable,
+// or when model is null (hidden cover). size - how big it is on screen (dp). Decoded size isn't passed:
+// Coil takes it from the layout constraints
 @Composable
 fun ArtworkThumb(
-    model: Any,
+    model: Any?,
     size: Dp,
     modifier: Modifier = Modifier,
 ) {

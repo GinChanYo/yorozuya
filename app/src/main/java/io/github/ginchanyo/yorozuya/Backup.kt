@@ -18,7 +18,9 @@ data class BackupFile(
     val lyrics: List<BackupLyrics> = emptyList(),
     val offsets: List<BackupOffset> = emptyList(),
     val overrides: List<BackupOverride> = emptyList(),
-    val artwork: List<BackupArtwork> = emptyList()
+    val artwork: List<BackupArtwork> = emptyList(),
+    // Tracks whose cover from the files the user hid; nothing but the track itself to carry
+    val hiddenArtwork: List<BackupTrackRef> = emptyList()
 )
 
 // How a track is identified across devices: MediaStore id is useless on another phone,
@@ -96,6 +98,7 @@ suspend fun buildBackup(
     offsetDao: LyricsOffsetDao,
     overrideDao: TrackOverrideDao,
     artworkDao: CustomArtworkDao,
+    hiddenDao: HiddenArtworkDao,
     artworkDir: File,
     tracksById: Map<Long, Track>
 ): BackupFile {
@@ -134,20 +137,22 @@ suspend fun buildBackup(
             ?.takeIf { File(artworkDir, entity.fileName).isFile }
             ?.let { BackupArtwork(track = it.toRef(), file = entity.fileName) }
     }
+    val hiddenArtwork = hiddenDao.getAll().mapNotNull { tracksById[it.trackId]?.toRef() }
     return BackupFile(
         favorites = favorites,
         playlists = playlists,
         lyrics = lyrics,
         offsets = offsets,
         overrides = overrides,
-        artwork = artwork
+        artwork = artwork,
+        hiddenArtwork = hiddenArtwork
     )
 }
 
 // True when there is nothing to back up at all; the automatic backup skips writing then
 fun BackupFile.isEmpty(): Boolean =
     favorites.isEmpty() && playlists.isEmpty() && lyrics.isEmpty() &&
-            offsets.isEmpty() && overrides.isEmpty() && artwork.isEmpty()
+            offsets.isEmpty() && overrides.isEmpty() && artwork.isEmpty() && hiddenArtwork.isEmpty()
 
 val backupJson = Json {
     encodeDefaults = true     // always write version, exportedAt, empty lists
@@ -177,7 +182,7 @@ class TrackMatcher(library: List<Track>) {
         "${title.lowercase()}|${artist?.lowercase() ?: ""}|${durationMs / 1000}"
 }
 
-// matched / missing - counted over all entries (favorites, every playlist, lyrics, offsets, covers),
+// matched / missing - counted over all entries (favorites, every playlist, lyrics, offsets, covers, hidden covers),
 // shown to the user after import. covers - how many custom covers were really linked:
 // a track that already had one keeps it, so it is not counted
 data class RestoreResult(val matched: Int, val missing: Int, val playlists: Int, val covers: Int)
@@ -201,6 +206,7 @@ suspend fun restoreBackup(
     offsetDao: LyricsOffsetDao,
     overrideDao: TrackOverrideDao,
     artworkDao: CustomArtworkDao,
+    hiddenDao: HiddenArtworkDao,
     artworkDir: File,
     library: List<Track>
 ): RestoreResult {
@@ -308,6 +314,17 @@ suspend fun restoreBackup(
         // No cache to invalidate: allTracks observes custom_artwork, and Coil is keyed by the model,
         // which changes from TrackArtwork(uri) to the file itself
         if (inserted != -1L) covers++
+    }
+
+    // Hidden file covers: a flag per track, nothing to merge - insertIfAbsent leaves one already hidden alone
+    for (ref in backup.hiddenArtwork) {
+        val track = matcher.find(ref)
+        if (track == null) {
+            missing++
+            continue
+        }
+        matched++
+        hiddenDao.insertIfAbsent(HiddenArtworkEntity(track.id))
     }
 
     return RestoreResult(

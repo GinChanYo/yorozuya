@@ -19,8 +19,9 @@ import kotlinx.coroutines.Dispatchers
         CustomArtworkEntity::class,
         TrackReleaseInfoEntity::class,
         LrcLibLyricsEntity::class,
+        HiddenArtworkEntity::class,
     ],
-    version = 10,
+    version = 11,
     // Whole upgrade chain: an installation on any older version is migrated step by step.
     // 2->3: position column in favorites (for reordering)
     // 3->4: lyrics_offsets table
@@ -30,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
     // 7->8: albumArtist + genre columns in track_overrides
     // 8->9: track_release_info table
     // 9->10: lrclib_lyrics table (offline lyrics)
+    // 10->11: hidden_artwork table (cover from the files hidden by the user)
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -40,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
         AutoMigration(from = 7, to = 8),
         AutoMigration(from = 8, to = 9),
         AutoMigration(from = 9, to = 10),
+        AutoMigration(from = 10, to = 11),
     ]
 )
 abstract class YorozuyaDatabase : RoomDatabase() {
@@ -51,6 +54,7 @@ abstract class YorozuyaDatabase : RoomDatabase() {
     abstract fun customArtworkDao(): CustomArtworkDao
     abstract fun trackReleaseInfoDao(): TrackReleaseInfoDao
     abstract fun lrcLibLyricsDao(): LrcLibLyricsDao
+    abstract fun hiddenArtworkDao(): HiddenArtworkDao
 
     companion object {
         @Volatile
@@ -84,4 +88,5 @@ suspend fun YorozuyaDatabase.removeTrackRows(trackId: Long) {
     lyricsOffsetDao().remove(trackId)
     favoriteDao().remove(trackId)
     playlistDao().removeTrackEverywhere(trackId)
+    hiddenArtworkDao().remove(trackId)
 }

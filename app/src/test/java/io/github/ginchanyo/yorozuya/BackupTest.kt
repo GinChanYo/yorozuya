@@ -25,6 +25,7 @@ class BackupTest {
             BackupFile(offsets = listOf(BackupOffset(ref, offsetMs = 100))),
             BackupFile(overrides = listOf(BackupOverride(ref, title = "Fixed"))),
             BackupFile(artwork = listOf(BackupArtwork(ref, file = "a.jpg"))),
+            BackupFile(hiddenArtwork = listOf(ref)),
         )
         nonEmpty.forEach { assertFalse(it.isEmpty()) }
     }

@@ -48,7 +48,8 @@ suspend fun saveTrackEdit(
     return saveCover(context, db, track, cover, library)
 }
 
-// The cover half of the save: one track or the whole album, a picked image or the cover removed
+// The cover half of the save: one track or the whole album; a picked image, the custom cover removed,
+// the file's cover hidden or shown again - in any combination the dialog produced
 private suspend fun saveCover(
     context: Context,
     db: YorozuyaDatabase,
@@ -61,6 +62,15 @@ private suspend fun saveCover(
     cover.releaseGroupMbid?.let { mbid ->
         ids.forEach { trackId -> db.trackReleaseInfoDao().setMbid(trackId, mbid) }
     }
+    // Hiding needs no file work and is independent of the custom cover, so it is written first
+    when (cover.hideFileCover) {
+        true -> db.hiddenArtworkDao().hideAll(ids.map { HiddenArtworkEntity(it) })
+        false -> db.hiddenArtworkDao().showAll(ids)
+        null -> Unit
+    }
+    // Nothing to do with the custom cover itself (only hidden / shown)
+    if (cover.newCover == null && !cover.removeCustom) return null
+
     // Old file names before the write: afterwards the rows already point to the new file
     val oldFiles = artworkDao.getAll()
         .filter { it.trackId in ids }
@@ -69,9 +79,9 @@ private suspend fun saveCover(
 
     return try {
         // Null when the cover was removed; otherwise the file every row below points at
-        val savedName = if (cover.uri != null) {
+        val savedName = if (cover.newCover != null) {
             // Copy first, rows second: a failed copy leaves the old cover in place
-            val name = ArtworkStorage.save(context, cover.uri)
+            val name = ArtworkStorage.save(context, cover.newCover)
             artworkDao.setAll(ids.map { CustomArtworkEntity(it, name) })
             name
         } else {

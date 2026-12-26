@@ -48,6 +48,8 @@ class TrackBitmapLoader(
     // so a custom cover would lose to embedded art. Steps 2-3 repeat the default, step 1 is ours
     override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? {
         val uri = metadata.artworkUri
+        // A hidden cover (Track.toMediaItem): no picture at all. null tells Media3 there is nothing to load
+        if (uri == Uri.EMPTY) return null
         if (uri?.scheme == "file") {
             return loadBitmap(uri)
         }

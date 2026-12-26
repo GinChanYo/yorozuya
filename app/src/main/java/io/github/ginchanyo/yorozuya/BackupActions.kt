@@ -21,7 +21,7 @@ private suspend fun collectBackup(
     tracksById: Map<Long, Track>,
 ): BackupFile = buildBackup(
     db.favoriteDao(), db.playlistDao(), db.userLyricsDao(), db.lyricsOffsetDao(),
-    db.trackOverrideDao(), db.customArtworkDao(), ArtworkStorage.dir(context), tracksById
+    db.trackOverrideDao(), db.customArtworkDao(), db.hiddenArtworkDao(), ArtworkStorage.dir(context), tracksById
 )
 
 // "Export backup": writes the archive into the file the user picked. Returns the line for the snackbar.
@@ -75,6 +75,7 @@ suspend fun importBackup(
         db.lyricsOffsetDao(),
         db.trackOverrideDao(),
         db.customArtworkDao(),
+        db.hiddenArtworkDao(),
         artworkDir,
         library
     )
