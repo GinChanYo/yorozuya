@@ -51,11 +51,12 @@ A read-only window by long press (on a track in a list, or on Now's artwork), no
 ### Album art search order
 
 0. Picked by the user (from the phone or from MusicBrainz) — wins over everything; see "Custom covers"
+   * Next: hidden by the user — the file's own cover below is not shown, ♪ instead (since 2026-12-27); see "Hidden file covers"
 1. Embedded in the file — done in 0.1 via `ContentResolver.loadThumbnail(uri, Size, null)` instead of `MediaMetadataRetriever.embeddedPicture`: it reads the same embedded picture, but decodes it straight to the requested size (128px for a list row instead of the full cover), and needs no retriever object to open and release
 2. `cover.jpg` / `folder.jpg` in the same folder — **free**: `loadThumbnail` asks MediaProvider, which falls back to images in the track's folder (checked on the device 2026-12-13). Folder = album, so every coverless track of the folder gets it; a flat mixed folder is solved by picking covers by hand
 3. Network (MusicBrainz → release group → Cover Art Archive) — **only on request** (the dialog or "Fetch all"), never in the background: MusicBrainz allows 1 request per second, a library of 1000 songs would be 1000 requests. How the album is found there: see "Cover search: a chain of queries, then the artist's discography"
 
-The order is one line, `Track.artworkModel() = customArtwork ?: TrackArtwork(uri)`. MusicBrainz requires a meaningful User-Agent with the app name and repository link.
+The order is one line, `Track.artworkModel() = customArtwork ?: if (artworkHidden) null else TrackArtwork(uri)` (null = nothing to load, ♪). MusicBrainz requires a meaningful User-Agent with the app name and repository link.
 
 ### Coil with our own Fetcher
 
@@ -65,9 +66,17 @@ Coil gives a memory cache (lists no longer re-decode covers after scrolling back
 
 ExoPlayer extracts only the embedded picture for the notification. `artworkUri` points to the audio file (or the custom cover file), and `TrackBitmapLoader` turns it into a bitmap with `loadThumbnail` — so `cover.jpg` reaches the notification too. `loadBitmapFromMetadata` is overridden for the order custom → embedded → `loadThumbnail`: Media3's default tries the embedded bytes first. Not Coil: the service can start without the Activity, where the Coil singleton is registered.
 
+Found in the Media3 sources on 2026-12-27: `ExoPlayerImpl` lays the item's metadata over the file's with `MediaMetadata.populate`, which replaces `artworkData` (the embedded bytes) whenever the item sets an `artworkUri` — and we always set one. So the embedded picture reaches the notification through `loadThumbnail` on the audio uri, never as `artworkData`. A hidden cover uses that rule: its `artworkUri` is `Uri.EMPTY` — not `null`, which would let the embedded bytes back in — and the loader answers EMPTY with `null`, which `CacheBitmapLoader` passes on and the notification shows as no picture.
+
 ### Custom covers: copied into app storage
 
-A picked image (a phone photo or a Cover Art Archive download) is **copied** into `filesDir/artwork` under a random UUID name; table `custom_artwork(trackId, filename)` keeps only the name (paths differ after a reinstall). A copy needs no persistable permission, works offline and survives the original being moved. The random name lets an album share one file ("Apply to whole album") and gives every pick a new path, so Coil's cache never serves the previous picture; a file is deleted once no row points to it. Applied on Save together with the tags; ✕ removes the custom cover.
+A picked image (a phone photo or a Cover Art Archive download) is **copied** into `filesDir/artwork` under a random UUID name; table `custom_artwork(trackId, filename)` keeps only the name (paths differ after a reinstall). A copy needs no persistable permission, works offline and survives the original being moved. The random name lets an album share one file ("Apply to whole album") and gives every pick a new path, so Coil's cache never serves the previous picture; a file is deleted once no row points to it. Applied on Save together with the tags; ✕ removes the custom cover (and, with no custom cover left, hides the file's one — see below).
+
+### Hidden file covers: custom > hidden > file
+
+*Built 2026-12-27.* A cover from the files — embedded in the audio file or a folder's `cover.jpg` — can't be removed by the app: embedded art needs tag writing (0.6), and `cover.jpg` belongs to every track of its folder. So ✕ on it **hides** it in the app: table `hidden_artwork(trackId)`, ♪ in lists, on Now and in the notification, the files untouched, "Show file cover" undoes it, "whole album" applies. Deleting `cover.jpg` through the system's trash request was the alternative and lost: it would hit the whole folder and still couldn't touch embedded art.
+
+Custom and hidden are **independent** layers: a fetched or picked cover shows over a hidden one, and removing it later brings back ♪ — what the user hid stays hidden. For "Fetch all" a hidden cover counts as missing, which is the reason the feature exists: correct the tags, hide the wrong cover, and Fetch all finds the right one by the new tags. Letting Fetch all overwrite file covers was the other way and was rejected — embedded art is usually right, and Fetch all never overwrites.
 
 ### A picked cover names the album and spreads over it
 
@@ -78,6 +87,10 @@ After the save the same image goes to the artist's other songs of that release. 
 ### Cover search: a chain of queries, then the artist's discography
 
 An exact Lucene phrase over the album tag fails more often than it works: one extra word ("Deluxe"), a typo, or an empty tag, and nothing comes back. Worse, MusicBrainz keeps an artist's primary name in its original script and the latin form only as an alias, so `artist:"Anri"` finds nothing while 杏里 sits right there — and release-group search has no `alias` field to fix that with. So the dialog has two ways in: a chain of queries (exact album → loose album words → by song name, stopping at the first that returns anything) and, when the tags are hopeless, the artist's whole discography in one browse request. The artist list is always shown for picking and never resolved automatically: the top score may be another entity entirely (a Synthesizer V character above the singer). Every result carries a label saying which step produced it, and automatic saving ("Fetch all") is allowed only from the album steps, where a high score really means that album.
+
+### Find cover never searches by itself
+
+*2026-12-27.* The dialog opens with the fields filled from the form and waits for Search. Tags are often wrong exactly when a cover is missing — a placeholder album like "New Music Folder" sent the automatic first request straight to a wrong release, and spent the rate limit on it.
 
 ### MusicBrainz traffic: one gate, one request per second, retries on 503
 
@@ -93,7 +106,7 @@ A source with risky terms or one that asks the user for a key is dropped outrigh
 
 ### "Fetch all" fills only what is missing
 
-One tap on Now: a cover only when the track has none at all (no custom, no embedded, no `cover.jpg`) — the first MusicBrainz result with score ≥ 90 that really has an image, saved for the current track only (an automatic action stays narrow; the whole album is a checkbox in the dialog); lyrics only when they aren't found yet. Anything the user chose or the file has is never replaced.
+One tap on Now: a cover only when the track has none at all (no custom, no embedded, no `cover.jpg` — or the file's cover is hidden, since 2026-12-27) — the first MusicBrainz result with score ≥ 90 that really has an image, saved for the current track only (an automatic action stays narrow; the whole album is a checkbox in the dialog); lyrics only when they aren't found yet. Anything the user chose or the file has is never replaced.
 
 ### Typography: one main typeface, one accent, one monospace
 
@@ -105,19 +118,28 @@ The mini player sits in `bottomBar` above `NavigationBar`, not on top of a scree
 
 ### Backup: what is saved and how tracks are found again
 
-* **Content:** Favorites and playlists with their order; user lyrics from the editor and manual lyrics offsets (since 2026-12-08, as two lists like the two tables). Theme and folder filter are not included — they take a minute to set again by hand.
+* **Content:** Favorites and playlists with their order; user lyrics from the editor and manual lyrics offsets (since 2026-12-08, as two lists like the two tables); tag corrections; custom covers with their images (2026-12-26); hidden file covers (2026-12-27). Theme and folder filter are not included — they take a minute to set again by hand. Downloaded lyrics and MusicBrainz release info are not either: they can be fetched again.
 * **Track identity:** MediaStore ids are assigned anew on every phone, so each track is saved as folder + file name + title/artist/duration. On restore: folder + file name → file name alone → tags (title + artist + duration in seconds). The last two accept only a single candidate: skipping a track is better than restoring the wrong one.
 * **No 4th rule (same folder + exact duration).** It only covers "renamed an untagged file" (MediaStore puts the file name into `TITLE` when there is no tag, so name and "tag" change together) and adds another way to match the wrong file. The real fix is the metadata override table: with real tags the third rule works.
 * **Where the file goes:** the system file dialog (SAF `CreateDocument` / `OpenDocument`), no storage permission. Not app storage — it would be deleted together with the app.
-* **Format:** JSON via kotlinx.serialization (worked with AGP 9; the fallback was the built-in `org.json`). A `version` field (`BACKUP_VERSION`) at the top so older files can still be read after the format changes; `encodeDefaults = true`, otherwise a field equal to its default — the version included — isn't written at all.
-* **Merge, not replace.** Nothing is deleted. Existing favorites are skipped, a playlist with the same name is extended at the end instead of duplicated, so importing twice changes nothing and a re-import repairs a playlist after a renamed file. Replace would need a confirmation and could still wipe data by mistake. User lyrics and offsets already on the device win over the file: an old backup can't undo fresh edits.
+* **Format:** since 2026-12-26 a **zip**: `backup.json` first, then the cover images under `artwork/`. Base64 inside the JSON would have held every image in one string in memory; the zip streams them. Import tells a zip from an old bare `.json` by its first bytes and reads both. Entry names are taken as foreign data (last path segment only, no `..`). The JSON itself: kotlinx.serialization (worked with AGP 9; the fallback was the built-in `org.json`). A `version` field (`BACKUP_VERSION`) at the top so older files can still be read after the format changes; `encodeDefaults = true`, otherwise a field equal to its default — the version included — isn't written at all.
+* **Merge, not replace.** Nothing is deleted. Existing favorites are skipped, a playlist with the same name is extended at the end instead of duplicated, so importing twice changes nothing and a re-import repairs a playlist after a renamed file. Replace would need a confirmation and could still wipe data by mistake. User lyrics, offsets, tag corrections and custom covers already on the device win over the file: an old backup can't undo fresh edits. A cover whose image the archive doesn't carry gets no row at all.
 * **Format version only for incompatible changes.** New fields with defaults keep `BACKUP_VERSION` at 1: old files read them as empty, older app versions skip them (`ignoreUnknownKeys`).
+
+### Automatic backups: checked at launch, the folder keeps the limit
+
+*Built 2026-12-26.* Settings → Backup: a folder picked once (persistable grant, like the lyrics folder), a period (Off / Daily / Weekly / Monthly — a month is 30 days), and how many to keep (5 / 10 / 15). The manual export stays "Save as".
+
+* **When:** a check at app launch, not WorkManager — a player is opened often enough, it needs no new dependency and no background job touching a SAF folder at random times. Known limit: no launch, no backup. The check waits for the library (refs are built from it; an early run would write an empty backup), writes nothing when there is nothing to back up, and moves `lastBackupAt` only after a real write, so a failure is retried next launch. A message only on failure: nobody asked for this backup, but a silently broken one is worse than noise.
+* **The limit belongs to the folder, not to the write.** Whatever puts a backup there — the automatic one, a manual export, a copy by hand — is followed by the trim, and so is every settings change. The first version trimmed only inside the write and let the folder grow whenever no backup was due.
+* **Every Yorozuya backup counts** (user's choice): `yorozuya-*.zip`, manual exports and the system's " (N)" copies included; anything else in the folder is never touched. Ordered by `DocumentFile.lastModified()`, because those names don't compare (`(10)` sorts before `(2)`). Manual exports carry the time in their name so a second export of the day doesn't become " (1)".
+* Nothing runs while the period is Off: a folder the user switched off is left alone.
 
 ### Deleting a song: the system asks, we clean up
 
 *Built 2026-12-23.* `MediaStore.createDeleteRequest` returns a `PendingIntent` whose dialog already names the file, so the app adds no confirmation of its own; `minSdk = 33` means there is no older branch to keep. Which track is being deleted is remembered as a **`rememberSaveable` id**, because the system may kill the activity while that dialog is on top — and the id is all the cleanup ever needed.
 
-Deleting the file is only half of it. Every row that pointed at the track goes too (override, user lyrics, offset, favorite, custom artwork plus its file when no one else uses it, release info, lyrics cache, and all playlists), and the track leaves the queue **and** the service's `originalOrder` through a custom command: only the service holds the pre-shuffle order, so without that second step turning shuffle off would bring a deleted file back. The command also saves the queue state itself, since removing a non-current item fires no player listener and the stale id would be restored on the next launch.
+Deleting the file is only half of it. Every row that pointed at the track goes too (override, user lyrics, offset, favorite, custom artwork plus its file when no one else uses it, hidden-cover flag, release info, downloaded lyrics, lyrics cache, and all playlists — the list of tables lives in `YorozuyaDatabase.removeTrackRows`), and the track leaves the queue **and** the service's `originalOrder` through a custom command: only the service holds the pre-shuffle order, so without that second step turning shuffle off would bring a deleted file back. The command also saves the queue state itself, since removing a non-current item fires no player listener and the stale id would be restored on the next launch.
 
 This is the one case where rows are deleted rather than kept (see below): the file is gone on purpose, by the user's own hand, and cannot come back by putting an SD card in.
 
@@ -221,6 +243,12 @@ The whole chain lives in one `loadLyrics(track, daos, refresh)` — memory → u
 ### Lyrics folder: chosen once, export overwrites
 
 *Decided 2026-12-12.* `CreateDocument` never overwrites, so a re-export gave `song (1).lrc`. Now a folder is picked once in Settings (`OpenDocumentTree` + `takePersistableUriPermission`, the tree Uri kept in SharedPreferences — DataStore isn't in the project and one string doesn't justify it). Export finds or creates `song.lrc` there through `DocumentFile` and overwrites it without a dialog; no folder or lost access → the old "Save as" dialog. The folder can be cleared (grant released). Accepted limit: the folder is flat, same audio file names share one `.lrc`.
+
+### Code layout: `AppScaffold` holds state, files hold the work
+
+*After the spring cleaning, 2026-12-27.* `AppScaffold` keeps the state, the launchers (they must be composable), the loading flags and the snackbar; the work lives in plain suspend functions grouped by topic — `BackupActions.kt`, `TrackEdits.kt`, `OnlineFill.kt`, `LrcFiles.kt` — which take `db: YorozuyaDatabase` and **return the message** instead of showing it, so they know nothing about the UI. Functions that encode rules worth testing (`buildBackup`, `restoreBackup`, `loadLyrics`) keep their DAO parameters. They run on the caller's dispatcher on purpose: `LyricsCache` is a main-thread map, and Room and the file helpers switch to IO themselves. Pure rules sit apart from Android and network code (`MusicBrainzParsing.kt`, `MusicBrainzQueries.kt`, `LrcParser.kt`, `AutoBackup.kt`'s top half) so a plain JVM test covers them. Going below ~600 lines in `AppScaffold` would need state-holder classes; that is a design step, not done.
+
+A cleanup changes no behaviour. The exceptions were deliberate and each one written down: the orphaned cover after deleting a song, the cut-off "Unstamped lines" text, and the mini player leaving Settings open.
 
 ### Version name between releases
 
@@ -344,12 +372,16 @@ Everything about fetching what a file lacks and remembering it.
 * ✅ Online cover art: MusicBrainz → Cover Art Archive, "Find cover" in Edit tags & cover (2026-12-13, device-tested 2026-12-19)
 * ✅ "Fetch all" button on the "Now" tab: missing cover and lyrics for the current track in one tap (IDEAS #15) (see the decision about "Fetch all" above) (2026-12-13)
 * ✅ Fetched LRCLIB lyrics stored on disk, available offline (IDEAS #16) (see "Offline lyrics: a row is valid while its tags are") (2026-12-23)
-* Custom covers in the backup
+* ✅ Custom covers in the backup — the backup became a zip (see "Backup: what is saved and how tracks are found again") (2026-12-26)
 * ✅ Extra tags in a "Track info" window (long press): album artist and genre from MediaStore, release date / country / label / type from MusicBrainz (see "Track info: which field comes from where") (2026-12-23)
 * ✅ Revisit `NotFound` caching together with the override table: a tag edit drops the track's cache entry and re-fetches (2026-12-13)
 
 ### Done beyond the plan
 
+* ✅ Hide the cover from the files; "Fetch all" fills a hidden one (see "Hidden file covers: custom > hidden > file") (2026-12-27)
+* ✅ Spring cleaning: `AppScaffold` 1044 → 615 lines, zero compiler warnings, no behaviour change beyond three listed fixes (see "Code layout…") (2026-12-27)
+* ✅ Find cover waits for Search instead of searching on open (see "Find cover never searches by itself") (2026-12-27)
+* ✅ Automatic backups with a folder, a period and a limit (see "Automatic backups…") (2026-12-26)
 * ✅ Delete a song from the device — planned for 0.6, written earlier because the cleanup touches every table 0.4 added (see "Deleting a song: the system asks, we clean up") (2026-12-23)
 * ✅ A picked cover names the album and spreads over the release's other tracks (see "A picked cover names the album and spreads over it") (2026-12-24)
 * ✅ Reliable cover search: query chain, artist discography browsing, 503 retries, a cooldown and caches, three times faster thumbnails (see "Cover search…", "MusicBrainz traffic…", "Cover thumbnails…") (2026-12-20)

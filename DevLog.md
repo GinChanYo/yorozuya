@@ -1934,3 +1934,66 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - If the activity is killed behind the system delete dialog, the observed `customArtwork` list may still be empty when the cleanup runs, so the row goes but its file stays orphaned in `filesDir/artwork`; closing that honestly needs a `CustomArtworkDao` query by `trackId`.
 - Writing corrections into the audio file itself stays deferred to 0.6 (TagLib through a file descriptor; whether KTagLib builds with our NDK is still unscouted).
 - `ArtworkStorage.save` still copies a picked photo whole, without downscaling.
+
+## 2026-12-26 — Custom covers in the backup
+
+### Changed: the backup is a zip now
+- `backup.json` as the first entry, the images under `artwork/<name>`. Base64 inside the JSON was the alternative and lost on memory: the export was one big `String`, and 200 covers of ~100 KB would have been ~20 MB raw, a third more as base64, doubled again as UTF-16. A zip copies the images stream to stream, so memory stays flat; `java.util.zip` is part of the JDK.
+- New `BackupArchive.kt` holds only `java.io` — `Backup.kt` keeps no Android or IO imports and both stay JVM-testable. `writeBackupArchive` writes each shared file once (`distinct()`: album tracks share one image), `readBackupArchive` peeks at the first four bytes with `mark` / `reset` and still reads an old bare `.json`.
+- `BACKUP_VERSION` stays 1: `artwork` is a new JSON field with a default, and the container change is nothing a version field could describe.
+
+### Rules
+- An image the archive doesn't carry gets **no row** — a row pointing at a missing file would show "no cover" forever. Export drops rows whose file is already gone.
+- A cover picked on this device wins (`CustomArtworkDao.insertIfAbsent`), the same rule as lyrics, offsets and tag corrections.
+- Entry names are foreign data: only the last path segment is used and `..` refused (Zip Slip). A name already present locally is neither overwritten nor reported, so importing twice is a no-op and the cleanup never deletes a local file; images unpacked for tracks this device lacks are removed afterwards through `deleteIfUnused`.
+
+## 2026-12-26 — Automatic backups
+
+### Added
+- Settings → Backup: "Backup folder" (picked once, persistable grant, like the lyrics folder), "Auto backup" Off / Daily / Weekly / Monthly with a "Last backup" line, "Keep backups" 5 / 10 / 15 (hidden while Off). `AutoBackupSettings.kt` (SharedPreferences `backup`), `AutoBackup.kt` (pure rules + the SAF writer).
+- Checked **at app launch**, not with WorkManager: one `LaunchedEffect` keyed on `libraryLoaded`, folder and period. It waits for the library — the refs are built from `rawTracksById`, an early run would write an empty backup. Nothing is written when there is nothing to back up; `lastBackupAt` moves only after a real write; a snackbar appears only on failure.
+- Manual export names now carry the time (`yorozuya-2026-12-26-2159.zip`), so exporting twice a day no longer makes the system add " (1)".
+
+### Fixed (three device rounds on the limit)
+- **The limit did nothing:** rotation lived inside the write, so it only ran when a backup was due. It became an invariant of the folder: `rotateBackups` in its own effect keyed on folder / period / keep / `lastBackupAt` (the last key re-runs it right after a write, with the new file already listed).
+- **Manual exports were not counted** — by design at first (prefix `yorozuya-auto-` only). The user chose that the folder holds the limit for every Yorozuya backup, so the filter became `yorozuya-*.zip` and the order comes from `DocumentFile.lastModified()`: names stopped being comparable (`(10)` sorts before `(2)`).
+- **A manual export didn't trim:** `exportLauncher` now calls the same trim after a successful write.
+
+## 2026-12-26 / 27 — Spring cleaning (five stages)
+
+### What changed
+- **Stage 1, dead code:** `Color.kt`, `colors.xml`, `observeIdsNewestFirst`, both template tests and the four androidTest dependencies; `edit { }` from core-ktx in eight places, primitive `mutable*StateOf`, `TrackList`'s `modifier` order, 11 declarations made `private`. Found: the whole `SeekBar.kt` was indented by four spaces.
+- **Stage 2, deprecated APIs**, each replacement read in the library sources first: `ListItem` ×13 (the `onClick` overload, three row composables in Settings), `Slider` with `SliderState`, `DataSourceBitmapLoader.Builder`, and `AcceptedResultBuilder()` + `DEFAULT_PLAYER_COMMANDS` — the suggested `(session, controller)` constructor would have given untrusted controllers read-only commands. First build with zero warnings.
+- **Stage 3, logic out of `AppScaffold`:** `BackupActions.kt`, `TrackEdits.kt`, `OnlineFill.kt`, `PersistedFolder.kt`, `YorozuyaDatabase.removeTrackRows`. The new functions take `db` and return the snackbar text.
+- **Stage 4:** `MusicBrainz.kt` → models / queries / parsing / network, `Lyrics.kt` → `LrcParser.kt` / `LrcLib.kt` / `Lyrics.kt`, no visibility widened (`parseReleaseInfo` pulled the last JSON parsing out of the network code).
+- **Stage 5, big composables:** `AppBars.kt`, `PlaylistsTab`, `LrcFiles.kt`, private parts of the editor, Edit tags & cover and Now.
+
+### In numbers
+- `AppScaffold` 1044 → 615 lines; the next largest functions are 255, 159 and 135. Compiler warnings 17 → 0, lint 37 → 14, tests 93 → 101. The code grew 8709 → 9062 lines (headers, signatures, comments): the goal was structure.
+
+### Fixed on the way
+- Deleting a song could leave its custom cover file behind (the observed list was empty after the activity was recreated) — the file name is read from the table now.
+- The "Unstamped lines" dialog showed only "1 line has" for a single line.
+
+## 2026-12-27 — Mini player, Find cover
+
+### Fixed: the mini player in Settings
+- Tapping it switched the tab to Now but left Settings open on top, so the mini player just vanished. It now calls the same `onTabClick(Tab.NOW_PLAYING)` as the tab; one callback, so the two can't drift apart again.
+
+### Changed: Find cover doesn't search by itself
+- The fields are prefilled from the form, the request goes only from Search; until then the dialog says "Check the fields, then press Search". A placeholder album tag ("New Music Folder") used to send the first request straight to a wrong release.
+
+## 2026-12-27 — Hiding the cover from the files
+
+### Added: `hidden_artwork` (DB 10 → 11)
+- The ✕ in Edit tags & cover now works on embedded art and `cover.jpg` too: it hides them **in the app** (♪ everywhere, the notification included), the files stay untouched; "Show file cover" brings it back; "whole album" applies.
+- Priority custom > hidden > file cover, the first two independent: a fetched cover shows over a hidden one, removing it later gives ♪ again.
+- **For Fetch all a hidden cover counts as missing** — that was the user's real goal: correct the tags, hide the wrong cover, and Fetch all finds the right one by the new tags.
+- The notification needed care: Media3 merges our metadata over the file's with `MediaMetadata.populate`, which drops the embedded picture whenever an `artworkUri` is set. A hidden track gets `Uri.EMPTY` (with `null` the embedded art would come back) and `TrackBitmapLoader` answers it with "no picture".
+- `CoverEdit` became `newCover / removeCustom / hideFileCover / wholeAlbum / releaseGroupMbid`; the flags travel in the backup.
+
+### Known issues / next steps
+- Fetch all saves a found cover for the current track only; a hidden album needs it per track. Spreading the result over the album like a MusicBrainz pick does is a possible follow-up.
+- Open from the cleaning: the stricter `AcceptedResultBuilder(session, controller)`; a separate day for the 13 dependency updates lint lists; `AppScaffold` lower than ~600 lines only with state-holder classes, a design step.
+- Writing corrections into the audio file stays in 0.6; `ArtworkStorage.save` still copies a picked photo without downscaling.
+
