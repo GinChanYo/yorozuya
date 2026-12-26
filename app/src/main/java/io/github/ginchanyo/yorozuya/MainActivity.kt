@@ -69,7 +69,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.time.LocalDate
+import java.time.LocalDateTime
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -480,6 +480,84 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         lyricsFolder.update(uri)
     }
 
+    // Auto-backup settings & SAF folder picker (reuses releaseFolder and folderFlags)
+    val autoBackup = rememberAutoBackupSettings()
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        autoBackup.folder?.let(releaseFolder)
+        context.contentResolver.takePersistableUriPermission(uri, folderFlags)
+        autoBackup.updateFolder(uri)
+    }
+    val clearBackupFolder: () -> Unit = {
+        autoBackup.folder?.let(releaseFolder)
+        autoBackup.updateFolder(null)
+    }
+    val backupFolderName = remember(autoBackup.folder) {
+        autoBackup.folder?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
+    }
+
+    // Intentionally excludes lastBackupAt from keys so updating it does not re-trigger the effect
+    LaunchedEffect(libraryLoaded, autoBackup.folder, autoBackup.period) {
+        if (!libraryLoaded || rawTracks.isEmpty()) return@LaunchedEffect
+        val folderUri = autoBackup.folder ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (!isBackupDue(autoBackup.lastBackupAt, autoBackup.period, now)) return@LaunchedEffect
+
+        try {
+            val artworkDir = ArtworkStorage.dir(context)
+            val backupFile = buildBackup(
+                favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, trackOverrideDao, customArtworkDao,
+                artworkDir, rawTracksById
+            )
+            val isEmpty = backupFile.favorites.isEmpty() &&
+                    backupFile.playlists.isEmpty() &&
+                    backupFile.lyrics.isEmpty() &&
+                    backupFile.offsets.isEmpty() &&
+                    backupFile.overrides.isEmpty() &&
+                    backupFile.artwork.isEmpty()
+            if (isEmpty) return@LaunchedEffect
+
+            writeAutoBackup(
+                context = context,
+                folderUri = folderUri,
+                backup = backupFile,
+                artworkDir = artworkDir,
+            )
+            autoBackup.updateLastBackupAt(System.currentTimeMillis())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            showMessage("Auto backup failed: ${e.message}")
+        }
+    }
+
+    // "Keep backups" is a property of the folder, not a step of writing an archive: whatever puts a backup
+    // there - the auto backup, a manual export, a copy by hand - is followed by this trim.
+    // suspend lambda: a local function that may call suspend functions, so callers run it in a coroutine.
+    // Reads the settings when called, not when created, so it always sees the current folder and number
+    val trimBackupFolder: suspend () -> Unit = trim@{
+        val folderUri = autoBackup.folder ?: return@trim
+        // Auto backup off - we don't touch that folder at all (the "Keep backups" row is hidden then too)
+        if (autoBackup.period == BackupPeriod.OFF) return@trim
+        try {
+            rotateBackups(context, folderUri, autoBackup.keep)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Silent: a folder we can't reach is already reported by the auto backup,
+            // and a failed cleanup costs nothing but disk space
+        }
+    }
+
+    // On launch and on every settings change. lastBackupAt is a key on purpose - it changes right after
+    // an auto backup was written, so the trim runs again with that file already in the listing.
+    // The trim writes no state itself, so there is no loop
+    LaunchedEffect(autoBackup.folder, autoBackup.period, autoBackup.keep, autoBackup.lastBackupAt) {
+        trimBackupFolder()
+    }
+
     // Result of the system's delete dialog (MediaStore.createDeleteRequest). The file is already gone by now,
     // so this only cleans up after it: queue, caches and every row of ours that pointed at the track
     val deleteLauncher = rememberLauncherForActivityResult(
@@ -748,6 +826,9 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
                     stream.use { writeBackupArchive(it, backupFile, ArtworkStorage.dir(context)) }
                 }
+                // The export may have landed in the backup folder; the new file is the newest, so it stays.
+                // Saved anywhere else, this finds nothing to do
+                trimBackupFolder()
                 showMessage("Backup saved")
             } catch (e: CancellationException) {
                 throw e
@@ -892,7 +973,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 onBack = { showSettings = false },
                 // Both types offered: the current format is a zip, older backups are plain .json
                 onImport = { importLauncher.launch(arrayOf("application/zip", "application/json")) },
-                onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.zip") },
+                onExport = { exportLauncher.launch(manualBackupFileName(LocalDateTime.now())) },
                 themeSettings = themeSettings,
                 stats = libraryStats,
                 lyricsFolderName = lyricsFolderName,
@@ -900,6 +981,10 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 onPickLyricsFolder = { folderLauncher.launch(null) },
                 onClearLyricsFolder = clearLyricsFolder,
                 onClearLyricsCache = clearLyricsCache,
+                autoBackup = autoBackup,
+                backupFolderName = backupFolderName,
+                onPickBackupFolder = { backupFolderLauncher.launch(null) },
+                onClearBackupFolder = clearBackupFolder,
             )
             else when (currentTab) {
                 Tab.QUEUE -> QueueScreen(

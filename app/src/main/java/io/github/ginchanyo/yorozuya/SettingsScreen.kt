@@ -3,6 +3,7 @@ package io.github.ginchanyo.yorozuya
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +57,10 @@ fun SettingsScreen(
     onPickLyricsFolder: () -> Unit,
     onClearLyricsFolder: () -> Unit,
     onClearLyricsCache: () -> Unit,
+    autoBackup: AutoBackupSettings,
+    backupFolderName: String?,
+    onPickBackupFolder: () -> Unit,
+    onClearBackupFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -81,7 +89,16 @@ fun SettingsScreen(
                 onClearCache = onClearLyricsCache
             )
         }
-        SettingsSection("Backup") { BackupSettings(onImport, onExport) }
+        SettingsSection("Backup") {
+            BackupSettings(
+                onImport = onImport,
+                onExport = onExport,
+                autoBackup = autoBackup,
+                folderName = backupFolderName,
+                onPickFolder = onPickBackupFolder,
+                onClearFolder = onClearBackupFolder
+            )
+        }
         SettingsSection("Library") { LibrarySettings(stats) }
         SettingsSection("About") { AboutSettings() }
     }
@@ -104,11 +121,84 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
     }
 }
 
-// Content of the "Backup" section: two clickable rows. They only report the tap -
-// the system file dialogs (launchers) and the backup logic live in AppScaffold.
+// Content of the "Backup" section: the folder and schedule of automatic backups, then import/export.
+// The rows only report the tap - the system file dialogs (launchers) and the backup logic live in AppScaffold.
+// autoBackup is passed as the object, not as value + callback per setting: it is @Stable Compose state,
+// so writing to it recomposes this section by itself.
 // ListItem - Material row with slots (headline, supporting text, leading icon); gives its own padding/height
 @Composable
-fun BackupSettings(onImport: () -> Unit, onExport: () -> Unit) {
+fun BackupSettings(
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+    autoBackup: AutoBackupSettings,
+    folderName: String?,
+    onPickFolder: () -> Unit,
+    onClearFolder: () -> Unit
+) {
+    // Same row as "Lyrics folder": tap to pick, the clear button appears only when one is set.
+    // IconButton consumes its own tap, so clearing doesn't also open the picker
+    ListItem(
+        headlineContent = { Text("Backup folder") },
+        supportingContent = { Text(folderName ?: "Not set") },
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder_open),
+                contentDescription = null
+            )
+        },
+        trailingContent = {
+            if (folderName != null) {
+                IconButton(onClick = onClearFolder) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_clear),
+                        contentDescription = "Clear backup folder"
+                    )
+                }
+            }
+        },
+        modifier = Modifier.clickable(onClick = onPickFolder)
+    )
+
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Auto backup", style = MaterialTheme.typography.titleMedium)
+        // One line about the state: a schedule without a folder does nothing, so that comes first
+        Text(
+            text = when {
+                folderName == null -> "Pick a folder first"
+                autoBackup.lastBackupAt == 0L -> "No backup yet"
+                else -> "Last backup: ${formatBackupTime(autoBackup.lastBackupAt)}"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        // Segmented buttons: one connected row, exactly one selected (same as "Mode" in AppearanceSettings)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            BackupPeriod.entries.forEachIndexed { index, period ->
+                SegmentedButton(
+                    selected = autoBackup.period == period,
+                    onClick = { autoBackup.updatePeriod(period) },
+                    shape = SegmentedButtonDefaults.itemShape(index, BackupPeriod.entries.size)
+                ) { Text(period.label) }
+            }
+        }
+        // Hidden while auto backup is off: there is nothing to rotate then
+        if (autoBackup.period != BackupPeriod.OFF) {
+            Text("Keep backups", style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                KEEP_OPTIONS.forEachIndexed { index, count ->
+                    SegmentedButton(
+                        selected = autoBackup.keep == count,
+                        onClick = { autoBackup.updateKeep(count) },
+                        shape = SegmentedButtonDefaults.itemShape(index, KEEP_OPTIONS.size)
+                    ) { Text("$count") }
+                }
+            }
+        }
+    }
+
     ListItem(
         headlineContent = { Text("Import backup") },
         supportingContent = { Text("Restore favorites, playlists, lyrics and tag edits from a file") },
