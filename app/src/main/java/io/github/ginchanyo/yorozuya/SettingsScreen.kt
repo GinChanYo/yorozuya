@@ -2,7 +2,7 @@ package io.github.ginchanyo.yorozuya
 
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -135,28 +135,12 @@ private fun BackupSettings(
     onPickFolder: () -> Unit,
     onClearFolder: () -> Unit
 ) {
-    // Same row as "Lyrics folder": tap to pick, the clear button appears only when one is set.
-    // IconButton consumes its own tap, so clearing doesn't also open the picker
-    ListItem(
-        headlineContent = { Text("Backup folder") },
-        supportingContent = { Text(folderName ?: "Not set") },
-        leadingContent = {
-            Icon(
-                painter = painterResource(R.drawable.ic_folder_open),
-                contentDescription = null
-            )
-        },
-        trailingContent = {
-            if (folderName != null) {
-                IconButton(onClick = onClearFolder) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_clear),
-                        contentDescription = "Clear backup folder"
-                    )
-                }
-            }
-        },
-        modifier = Modifier.clickable(onClick = onPickFolder)
+    FolderRow(
+        title = "Backup folder",
+        folderName = folderName,
+        clearDescription = "Clear backup folder",
+        onPick = onPickFolder,
+        onClear = onClearFolder
     )
 
     Column(
@@ -199,17 +183,17 @@ private fun BackupSettings(
         }
     }
 
-    ListItem(
-        headlineContent = { Text("Import backup") },
-        supportingContent = { Text("Restore favorites, playlists, lyrics and tag edits from a file") },
-        leadingContent = { Icon(painterResource(R.drawable.ic_backup_restore), contentDescription = null) },
-        modifier = Modifier.clickable(onClick = onImport)
+    SettingsRow(
+        title = "Import backup",
+        subtitle = "Restore favorites, playlists, lyrics, tag edits and covers from a file",
+        icon = R.drawable.ic_backup_restore,
+        onClick = onImport
     )
-    ListItem(
-        headlineContent = { Text("Export backup") },
-        supportingContent = { Text("Save favorites, playlists, lyrics and tag edits to a file") },
-        leadingContent = { Icon(painterResource(R.drawable.ic_backup), contentDescription = null) },
-        modifier = Modifier.clickable(onClick = onExport)
+    SettingsRow(
+        title = "Export backup",
+        subtitle = "Save favorites, playlists, lyrics, tag edits and covers to a file",
+        icon = R.drawable.ic_backup,
+        onClick = onExport
     )
 }
 
@@ -222,15 +206,11 @@ private fun AboutSettings() {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
-    ListItem(
-        headlineContent = { Text("Version") },
-        supportingContent = { Text(BuildConfig.VERSION_NAME) },
-        leadingContent = {
-            Icon(
-                painter = painterResource(R.drawable.ic_info), contentDescription = null
-            )
-        },
-        modifier = Modifier.clickable {
+    SettingsRow(
+        title = "Version",
+        subtitle = BuildConfig.VERSION_NAME,
+        icon = R.drawable.ic_info,
+        onClick = {
             scope.launch {
                 val clipEntry = ClipData.newPlainText("Version", BuildConfig.VERSION_NAME).toClipEntry()
                 // setClipEntry - suspend-function (does not block UI), that's why launch coroutine from ordinary onClick
@@ -238,19 +218,11 @@ private fun AboutSettings() {
             }
         }
     )
-
-    ListItem(
-        headlineContent = { Text("Source code") },
-        supportingContent = { Text(REPO_URL) },
-        leadingContent = {
-            Icon(
-                painter = painterResource(R.drawable.ic_code),
-                contentDescription = null
-            )
-        },
-        modifier = Modifier.clickable {
-            uriHandler.openUri(REPO_URL)
-        }
+    SettingsRow(
+        title = "Source code",
+        subtitle = REPO_URL,
+        icon = R.drawable.ic_code,
+        onClick = { uriHandler.openUri(REPO_URL) }
     )
 }
 
@@ -258,42 +230,18 @@ private fun AboutSettings() {
 // The folder filter row is a plain "if": when the filter hides nothing, the row isn't composed at all
 @Composable
 private fun LibrarySettings(stats: LibraryStats) {
-    ListItem(
-        headlineContent = { Text("Tracks") },
-        trailingContent = { Text("${stats.tracks}") }
-    )
-
+    StatRow("Tracks", "${stats.tracks}")
     if (stats.filteredTracks != stats.tracks) {
-        ListItem(
-            headlineContent = { Text("After folder filter") },
-            trailingContent = { Text("${stats.filteredTracks}") }
-        )
+        StatRow("After folder filter", "${stats.filteredTracks}")
     }
-
-    ListItem(
-        headlineContent = { Text("Folders") },
-        trailingContent = { Text("${stats.folders}") }
-    )
-
-    ListItem(
-        headlineContent = { Text("Total duration") },
-        trailingContent = { Text(formatTotalDuration(stats.totalDurationMs)) }
-    )
-
-    ListItem(
-        headlineContent = { Text("Playlists") },
-        trailingContent = { Text("${stats.playlists}") }
-    )
-
-    ListItem(
-        headlineContent = { Text("Favorites") },
-        trailingContent = { Text("${stats.favorites}") }
-    )
+    StatRow("Folders", "${stats.folders}")
+    StatRow("Total duration", formatTotalDuration(stats.totalDurationMs))
+    StatRow("Playlists", "${stats.playlists}")
+    StatRow("Favorites", "${stats.favorites}")
 }
 
-// Content of the "Lyrics" section: the folder for exported .lrc files.
-// Tap the row - pick a folder (system picker, launched in AppScaffold); the clear button appears only when one is set.
-// IconButton consumes its own tap, so clearing doesn't also trigger the row's clickable
+// Content of the "Lyrics" section: the folder for exported .lrc files (system picker launched in AppScaffold)
+// and dropping the downloaded lyrics
 @Composable
 private fun LyricsSettings(
     lyricsFolderName: String?,
@@ -301,37 +249,63 @@ private fun LyricsSettings(
     onClearFolder: () -> Unit,
     onClearCache: () -> Unit
 ) {
-    ListItem(
-        headlineContent = { Text("Lyrics folder") },
-        supportingContent = { Text(lyricsFolderName ?: "Not set") },
-        leadingContent = {
-            Icon(
-                painter = painterResource(R.drawable.ic_folder_open),
-                contentDescription = null
-            )
-        },
-        trailingContent = {
-            if (lyricsFolderName != null) {
-                IconButton(onClick = onClearFolder) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_clear),
-                        contentDescription = "Clear lyrics folder"
-                    )
-                }
-            }
-        },
-        modifier = Modifier.clickable(onClick = onPickFolder)
+    FolderRow(
+        title = "Lyrics folder",
+        folderName = lyricsFolderName,
+        clearDescription = "Clear lyrics folder",
+        onPick = onPickFolder,
+        onClear = onClearFolder
     )
     // Downloaded lyrics are kept per track; dropping them only costs another download
-    ListItem(
-        headlineContent = { Text("Clear lyrics cache") },
-        supportingContent = { Text("Downloaded lyrics will be fetched again") },
-        leadingContent = {
-            Icon(
-                painter = painterResource(R.drawable.ic_clear_all),
-                contentDescription = null
-            )
-        },
-        modifier = Modifier.clickable(onClick = onClearCache)
+    SettingsRow(
+        title = "Clear lyrics cache",
+        subtitle = "Downloaded lyrics will be fetched again",
+        icon = R.drawable.ic_clear_all,
+        onClick = onClearCache
     )
+}
+
+// The three row shapes of this screen. All use the newer ListItem: the headline is the trailing content
+// lambda, and a tappable row passes onClick instead of Modifier.clickable - the item handles the tap itself
+// (ripple, press state, the "button" role screen readers announce).
+
+// Tappable row: icon, title, one line of explanation.
+// @DrawableRes - the Int must be a drawable id, as in Tab
+@Composable
+private fun SettingsRow(title: String, subtitle: String, @DrawableRes icon: Int, onClick: () -> Unit) {
+    ListItem(
+        onClick = onClick,
+        supportingContent = { Text(subtitle) },
+        leadingContent = { Icon(painterResource(icon), contentDescription = null) }
+    ) { Text(title) }
+}
+
+// A folder picked with OpenDocumentTree (lyrics, backups): tap to pick, ✕ to forget it.
+// The ✕ appears only while a folder is set; IconButton consumes its own tap, so it doesn't open the picker too
+@Composable
+private fun FolderRow(
+    title: String,
+    folderName: String?,
+    clearDescription: String,
+    onPick: () -> Unit,
+    onClear: () -> Unit
+) {
+    ListItem(
+        onClick = onPick,
+        supportingContent = { Text(folderName ?: "Not set") },
+        leadingContent = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
+        trailingContent = {
+            if (folderName != null) {
+                IconButton(onClick = onClear) {
+                    Icon(painterResource(R.drawable.ic_clear), contentDescription = clearDescription)
+                }
+            }
+        }
+    ) { Text(title) }
+}
+
+// Label on the left, value on the right (Library section). Not tappable, so the overload without onClick
+@Composable
+private fun StatRow(label: String, value: String) {
+    ListItem(trailingContent = { Text(value) }) { Text(label) }
 }

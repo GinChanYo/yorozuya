@@ -21,7 +21,9 @@ import java.util.concurrent.Executors
 @OptIn(UnstableApi::class)
 class TrackBitmapLoader(
     private val context: Context,
-    private val default: BitmapLoader = DataSourceBitmapLoader(context),
+    // Builder instead of the deprecated DataSourceBitmapLoader(context) constructor; with no setters
+    // called it builds the same loader the constructor did
+    private val default: BitmapLoader = DataSourceBitmapLoader.Builder(context).build(),
 ) : BitmapLoader by default {
 
     // One background thread. listeningDecorator makes submit() return a ListenableFuture (Guava's Task),

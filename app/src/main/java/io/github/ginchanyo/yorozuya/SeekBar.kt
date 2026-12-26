@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -37,9 +38,15 @@ fun PlayerSeekBar(player: PlayerState, modifier: Modifier = Modifier) {
     // Time label follows the thumb during drag
     val shownPosition = if (isSeeking) (seekPosition * player.duration).toLong() else player.position
 
+    // The newer Slider takes a SliderState instead of a bare value. The slider stays controlled from here:
+    // the state gets progress on every recomposition - exactly what the deprecated value-overload did inside -
+    // and a drag only reports through onValueChange, so the thumb never runs ahead of PlayerState
+    val sliderState = rememberSliderState()
+    sliderState.value = progress
+
     Column(modifier = modifier) {
         Slider(
-            value = progress,
+            state = sliderState,
             // Called on every drag step: only remember the value, don't seek yet
             onValueChange = { fraction ->
                 isSeeking = true

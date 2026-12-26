@@ -342,7 +342,13 @@ class PlaybackService : MediaSessionService() {
                 .add(pauseAtEndCommand)
                 .add(forgetTrackCommand)
                 .build()
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            // The empty builder + DEFAULT_PLAYER_COMMANDS is exactly what the deprecated
+            // AcceptedResultBuilder(session) gave. Its suggested replacement, AcceptedResultBuilder(session, controller),
+            // would hand untrusted controllers (third-party remote/watch apps - not our UI, not the system)
+            // read-only player commands only: they could see the track but not pause or skip. Cleanup must
+            // not change behaviour, so that stays a separate decision
+            return MediaSession.ConnectionResult.AcceptedResultBuilder()
+                .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
                 .setAvailableSessionCommands(commands)
                 .build()
         }
