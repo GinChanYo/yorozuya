@@ -71,3 +71,17 @@ abstract class YorozuyaDatabase : RoomDatabase() {
                 .build()
     }
 }
+
+// Every table that keys on a track id. A new table like that must be added here too,
+// or deleting a song from the device leaves its rows behind. Extension function on the database:
+// called like a method, db.removeTrackRows(id), without being part of the Room class itself
+suspend fun YorozuyaDatabase.removeTrackRows(trackId: Long) {
+    customArtworkDao().remove(trackId)
+    trackOverrideDao().remove(trackId)
+    trackReleaseInfoDao().remove(trackId)
+    userLyricsDao().remove(trackId)
+    lrcLibLyricsDao().remove(trackId)
+    lyricsOffsetDao().remove(trackId)
+    favoriteDao().remove(trackId)
+    playlistDao().removeTrackEverywhere(trackId)
+}

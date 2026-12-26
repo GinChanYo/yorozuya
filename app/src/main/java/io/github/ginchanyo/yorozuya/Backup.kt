@@ -144,6 +144,11 @@ suspend fun buildBackup(
     )
 }
 
+// True when there is nothing to back up at all; the automatic backup skips writing then
+fun BackupFile.isEmpty(): Boolean =
+    favorites.isEmpty() && playlists.isEmpty() && lyrics.isEmpty() &&
+            offsets.isEmpty() && overrides.isEmpty() && artwork.isEmpty()
+
 val backupJson = Json {
     encodeDefaults = true     // always write version, exportedAt, empty lists
     ignoreUnknownKeys = true  // a newer file with extra fields can still be read by this version
@@ -176,6 +181,12 @@ class TrackMatcher(library: List<Track>) {
 // shown to the user after import. covers - how many custom covers were really linked:
 // a track that already had one keeps it, so it is not counted
 data class RestoreResult(val matched: Int, val missing: Int, val playlists: Int, val covers: Int)
+
+// The snackbar line after an import; covers are mentioned only when some were linked
+fun RestoreResult.summary(): String {
+    val coverPart = if (covers > 0) ", $covers covers" else ""
+    return "Restored $playlists playlists, $matched tracks, $missing not found$coverPart"
+}
 
 // Merge, not replace: nothing existing is deleted. Favorites already present are skipped by IGNORE.
 // A playlist with the same name is extended instead of duplicated, so importing twice changes nothing,

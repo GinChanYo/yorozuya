@@ -17,6 +17,10 @@ interface CustomArtworkDao {
     @Upsert
     suspend fun setAll(rows: List<CustomArtworkEntity>)
 
+    // The cover of one track; null = none. Read straight from the table where the observed list may be stale
+    @Query("SELECT * FROM custom_artwork WHERE trackId = :trackId LIMIT 1")
+    suspend fun get(trackId: Long): CustomArtworkEntity?
+
     // ✕ on the thumbnail
     @Query("DELETE FROM custom_artwork WHERE trackId = :trackId")
     suspend fun remove(trackId: Long)

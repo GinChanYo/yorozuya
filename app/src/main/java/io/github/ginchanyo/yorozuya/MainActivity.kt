@@ -2,7 +2,6 @@ package io.github.ginchanyo.yorozuya
 
 import android.Manifest
 import android.app.Activity
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -52,8 +51,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
-import androidx.documentfile.provider.DocumentFile
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -61,14 +58,10 @@ import coil3.request.crossfade
 import io.github.ginchanyo.yorozuya.ui.theme.ThemeSettings
 import io.github.ginchanyo.yorozuya.ui.theme.YorozuyaTheme
 import io.github.ginchanyo.yorozuya.ui.theme.rememberThemeSettings
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.time.LocalDateTime
 
 class MainActivity : ComponentActivity() {
@@ -125,6 +118,9 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // mutableIntStateOf - mutableStateOf for Int without boxing
     var lyricsReload by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
+    // The database itself, for the functions that work across several tables (BackupActions, TrackEdits,
+    // OnlineFill); single-table code below keeps using its DAO directly
+    val db = remember { YorozuyaDatabase.get(context) }
     // All playback state and controls live in PlayerState (PlayerConnection.kt); here only read fields and call methods
     val player = rememberPlayerState()
     // Holds the currently shown snackbar; Scaffold draws it through snackbarHost
@@ -276,102 +272,12 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }
 
-    // Bonus after a cover picked from MusicBrainz: the same image for the artist's other songs that belong to
-    // the same release. The release's track list comes from MusicBrainz, because the album tag is exactly what
-    // tends to be missing or wrong here; titles are compared through titleKey (case and punctuation differ a lot).
-    // The image file is already on disk, so the extra tracks need one row each - several rows may share one file.
-    // Tracks that already have a cover of their own are left alone: an explicit choice is never overwritten
-    val spreadCoverOverAlbum: suspend (Track, List<Long>, String, String) -> Unit = { track, ids, mbid, fileName ->
-        when (val titles = fetchReleaseTrackTitles(mbid)) {
-            // The cover itself is already saved; a failed bonus does not deserve a message of its own
-            is TrackTitlesResult.Error -> Unit
-            is TrackTitlesResult.Success -> {
-                val wanted = titles.titles.map { titleKey(it) }.toSet()
-                val extraIds = allTracks
-                    .filter { other ->
-                        other.id !in ids &&
-                                other.customArtwork == null &&
-                                other.artist.equals(track.artist, ignoreCase = true) &&
-                                titleKey(other.title) in wanted
-                    }
-                    .map { it.id }
-                if (extraIds.isNotEmpty()) {
-                    customArtworkDao.setAll(extraIds.map { CustomArtworkEntity(it, fileName) })
-                    val plural = if (extraIds.size == 1) "track" else "tracks"
-                    showMessage("Cover applied to ${extraIds.size} more $plural")
-                }
-            }
-        }
-    }
-
-    // Save of the "Edit tags & cover" dialog. entity null = no tag corrections left (Reset or every field back to
-    // the file tag) -> row deleted; tags are written only when changed. cover null = cover untouched.
-    // The Flows bring the new tags and covers into allTracks by themselves
+    // Save of the "Edit tags & cover" dialog; the work itself is in TrackEdits.kt.
+    // The dialog closes once everything is written
     val onEditSave: (Long, TrackOverrideEntity?, Boolean, CoverEdit?) -> Unit = { id, entity, tagsChanged, cover ->
         scope.launch {
-            if (tagsChanged) {
-                // Album artist and genre take no part in the LRCLIB search, so a change of only those must not
-                // throw cached lyrics away. withOverride on the raw track gives the tags as they will be after
-                // the write; null track (library still loading) -> play it safe and drop the cache
-                val before = tracksById[id]
-                val after = rawTracksById[id]?.withOverride(entity)
-                val lyricsTagsChanged = before == null || after == null ||
-                        after.title != before.title ||
-                        after.artist != before.artist ||
-                        after.album != before.album
-                // Before the write: a cached NotFound must be gone by the time the new tags reach the Now screen,
-                // so its lyrics restart (keys = tags) and search LRCLIB again
-                if (lyricsTagsChanged) LyricsCache.remove(id)
-                if (entity == null) {
-                    trackOverrideDao.remove(id)
-                } else {
-                    trackOverrideDao.set(entity)
-                }
-            }
-
-            if (cover != null) {
-                val track = tracksById[id]
-                if (track != null) {
-                    val ids = if (cover.wholeAlbum) {
-                        allTracks.sameAlbum(track).map { it.id }
-                    } else {
-                        listOf(id)
-                    }
-                    cover.releaseGroupMbid?.let { mbid ->
-                        ids.forEach { trackId ->
-                            trackReleaseInfoDao.setMbid(trackId, mbid)
-                        }
-                    }
-                    // Old file names before the write: afterwards the rows already point to the new file
-                    val oldFiles = customArtwork
-                        .filter { it.trackId in ids }
-                        .map { it.fileName }
-                        .distinct()
-
-                    try {
-                        // Null when the cover was removed; otherwise the file every row below points at
-                        val savedName = if (cover.uri != null) {
-                            // Copy first, rows second: a failed copy leaves the old cover in place
-                            val name = ArtworkStorage.save(context, cover.uri)
-                            customArtworkDao.setAll(ids.map { CustomArtworkEntity(it, name) })
-                            name
-                        } else {
-                            customArtworkDao.removeAll(ids)
-                            null
-                        }
-                        // A file still used by other tracks (album) stays
-                        oldFiles.forEach { fileName ->
-                            ArtworkStorage.deleteIfUnused(context, customArtworkDao, fileName)
-                        }
-                        if (savedName != null && cover.releaseGroupMbid != null) {
-                            spreadCoverOverAlbum(track, ids, cover.releaseGroupMbid, savedName)
-                        }
-                    } catch (e: IOException) {
-                        showMessage("Couldn't save the image")
-                    }
-                }
-            }
-
+            saveTrackEdit(context, db, id, entity, tagsChanged, cover, allTracks, rawTracksById[id])
+                ?.let(showMessage)
             editTagsTrackId = null
         }
     }
@@ -457,105 +363,27 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         listState.centerOn(index, animate = currentTab == Tab.QUEUE)
     }
 
-    // Lyrics folder for .lrc export. The picker grants access only until the app process dies;
-    // takePersistableUriPermission keeps it across restarts (the system stores the grant, we store the Uri)
+    // Folder for .lrc export; the picker and the permission bookkeeping live in PersistedFolder.kt.
+    // lyricsFolder::update - function reference: the method itself passed as a (Uri?) -> Unit value
     val lyricsFolder = rememberLyricsFolderSettings()
-    // "or" - bitwise OR on Int (Kotlin has no | operator), combines both flags
-    val folderFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    val lyricsFolderAccess = rememberPersistedFolder(lyricsFolder.uri, lyricsFolder::update)
 
-    // Releasing a grant we no longer hold (folder deleted, access revoked in system settings)
-    // throws SecurityException; nothing to release then, so the error is ignored
-    val releaseFolder: (Uri) -> Unit = { folder ->
-        runCatching { context.contentResolver.releasePersistableUriPermission(folder, folderFlags) }
-    }
-
-    // OpenDocumentTree - system folder picker; returns a tree Uri, or null if cancelled.
-    // Old grant released first: an app can hold only a limited number of persisted grants
-    val folderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        lyricsFolder.uri?.let(releaseFolder)
-        context.contentResolver.takePersistableUriPermission(uri, folderFlags)
-        lyricsFolder.update(uri)
-    }
-
-    // Auto-backup settings & SAF folder picker (reuses releaseFolder and folderFlags)
+    // Automatic backups: settings, their folder, and the two effects below (the work is in BackupActions.kt)
     val autoBackup = rememberAutoBackupSettings()
-    val backupFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        autoBackup.folder?.let(releaseFolder)
-        context.contentResolver.takePersistableUriPermission(uri, folderFlags)
-        autoBackup.updateFolder(uri)
-    }
-    val clearBackupFolder: () -> Unit = {
-        autoBackup.folder?.let(releaseFolder)
-        autoBackup.updateFolder(null)
-    }
-    val backupFolderName = remember(autoBackup.folder) {
-        autoBackup.folder?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
-    }
+    val backupFolderAccess = rememberPersistedFolder(autoBackup.folder, autoBackup::updateFolder)
 
-    // Intentionally excludes lastBackupAt from keys so updating it does not re-trigger the effect
+    // Waits for the library: refs are built from rawTracksById, and an early run would write an empty backup.
+    // lastBackupAt is deliberately not a key - writing it would restart this effect
     LaunchedEffect(libraryLoaded, autoBackup.folder, autoBackup.period) {
         if (!libraryLoaded || rawTracks.isEmpty()) return@LaunchedEffect
-        val folderUri = autoBackup.folder ?: return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        if (!isBackupDue(autoBackup.lastBackupAt, autoBackup.period, now)) return@LaunchedEffect
-
-        try {
-            val artworkDir = ArtworkStorage.dir(context)
-            val backupFile = buildBackup(
-                favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, trackOverrideDao, customArtworkDao,
-                artworkDir, rawTracksById
-            )
-            val isEmpty = backupFile.favorites.isEmpty() &&
-                    backupFile.playlists.isEmpty() &&
-                    backupFile.lyrics.isEmpty() &&
-                    backupFile.offsets.isEmpty() &&
-                    backupFile.overrides.isEmpty() &&
-                    backupFile.artwork.isEmpty()
-            if (isEmpty) return@LaunchedEffect
-
-            writeAutoBackup(
-                context = context,
-                folderUri = folderUri,
-                backup = backupFile,
-                artworkDir = artworkDir,
-            )
-            autoBackup.updateLastBackupAt(System.currentTimeMillis())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            showMessage("Auto backup failed: ${e.message}")
-        }
+        runAutoBackupIfDue(context, db, autoBackup, rawTracksById)?.let(showMessage)
     }
 
-    // "Keep backups" is a property of the folder, not a step of writing an archive: whatever puts a backup
-    // there - the auto backup, a manual export, a copy by hand - is followed by this trim.
-    // suspend lambda: a local function that may call suspend functions, so callers run it in a coroutine.
-    // Reads the settings when called, not when created, so it always sees the current folder and number
-    val trimBackupFolder: suspend () -> Unit = trim@{
-        val folderUri = autoBackup.folder ?: return@trim
-        // Auto backup off - we don't touch that folder at all (the "Keep backups" row is hidden then too)
-        if (autoBackup.period == BackupPeriod.OFF) return@trim
-        try {
-            rotateBackups(context, folderUri, autoBackup.keep)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Silent: a folder we can't reach is already reported by the auto backup,
-            // and a failed cleanup costs nothing but disk space
-        }
-    }
-
-    // On launch and on every settings change. lastBackupAt is a key on purpose - it changes right after
-    // an auto backup was written, so the trim runs again with that file already in the listing.
+    // The "Keep backups" trim on launch and on every settings change. lastBackupAt IS a key here - it changes
+    // right after an automatic backup was written, so the trim runs again with that file already listed.
     // The trim writes no state itself, so there is no loop
     LaunchedEffect(autoBackup.folder, autoBackup.period, autoBackup.keep, autoBackup.lastBackupAt) {
-        trimBackupFolder()
+        trimBackupFolder(context, autoBackup)
     }
 
     // Result of the system's delete dialog (MediaStore.createDeleteRequest). The file is already gone by now,
@@ -574,29 +402,13 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         rawTracks = rawTracks.filterNot { it.id == id }
         LyricsCache.remove(id)
 
-        // Read before the row is gone; a file shared with the rest of the album stays (deleteIfUnused)
-        val artworkFile = customArtwork.firstOrNull { it.trackId == id }?.fileName
+        // Every row of ours that pointed at the track, and its cover image if unused (TrackEdits.kt)
         scope.launch {
-            customArtworkDao.remove(id)
-            artworkFile?.let { ArtworkStorage.deleteIfUnused(context, customArtworkDao, it) }
-            trackOverrideDao.remove(id)
-            trackReleaseInfoDao.remove(id)
-            userLyricsDao.remove(id)
-            lrcLibLyricsDao.remove(id)
-            lyricsOffsetDao.remove(id)
-            favoriteDao.remove(id)
-            playlistDao.removeTrackEverywhere(id)
+            forgetDeletedTrack(context, db, id)
             showMessage("Deleted")
         }
     }
 
-    val clearLyricsFolder: () -> Unit = {
-        lyricsFolder.uri?.let(releaseFolder)
-        lyricsFolder.update(null)
-    }
-
-    // Display name of the folder; recomputed only when the Uri changes (key of remember).
-    // null = not set; a set folder whose name can't be read is shown as unavailable (still clearable)
     // Settings -> "Clear lyrics cache": the table and the memory copy go together, or the app would keep
     // showing what it no longer stores
     val clearLyricsCache: () -> Unit = {
@@ -607,141 +419,31 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         }
     }
 
-    val lyricsFolderName = remember(lyricsFolder.uri) {
-        lyricsFolder.uri?.let { DocumentFile.fromTreeUri(context, it)?.name ?: "Folder unavailable" }
-    }
     val releaseInfo by remember { trackReleaseInfoDao.observeAll() }.collectAsState(initial = emptyList())
     val releaseInfoByTrackId = remember(releaseInfo) { releaseInfo.associateBy { it.trackId } }
     var fetchingInfo by remember { mutableStateOf(false) }
 
+    // "Fill from MusicBrainz" in Track info; the work is in OnlineFill.kt. The genre as shown now decides
+    // whether MusicBrainz may fill it. finally - the button never stays disabled, even if something throws
     val onFetchReleaseInfo: (Track) -> Unit = { track ->
         scope.launch {
             fetchingInfo = true
             try {
-                val existing = trackReleaseInfoDao.get(track.id)
-                var mbid = existing?.releaseGroupMbid
-
-                if (mbid.isNullOrBlank()) {
-                    val searchResult = searchCovers(
-                        album = track.album.orEmpty().ifBlank { track.title },
-                        artist = track.artist,
-                        title = track.title,
-                    )
-                    val candidate = when (searchResult) {
-                        is CoverSearchResult.Error -> {
-                            showMessage(searchResult.message)
-                            return@launch
-                        }
-                        is CoverSearchResult.Success ->
-                            pickAutoCandidates(searchResult.items, searchResult.step).firstOrNull()
-                    }
-                    if (candidate == null) {
-                        showMessage("Nothing found on MusicBrainz")
-                        return@launch
-                    }
-                    mbid = candidate.mbid
-                    trackReleaseInfoDao.setMbid(track.id, mbid)
-                }
-
-                when (val infoResult = fetchReleaseInfo(mbid)) {
-                    is ReleaseInfoResult.Error -> showMessage(infoResult.message)
-                    is ReleaseInfoResult.Success -> {
-                        val info = infoResult.info
-                        trackReleaseInfoDao.set(
-                            TrackReleaseInfoEntity(
-                                trackId = track.id,
-                                releaseGroupMbid = mbid,
-                                date = info.date,
-                                country = info.country,
-                                label = info.label,
-                                primaryType = info.primaryType,
-                            )
-                        )
-
-                        val fetchedGenre = info.genre?.takeIf { it.isNotBlank() }
-                        if (tracksById[track.id]?.genre.isNullOrBlank() && fetchedGenre != null) {
-                            val currentOverride = trackOverrideDao.get(track.id)
-                            val updatedOverride = currentOverride?.copy(genre = fetchedGenre)
-                                ?: TrackOverrideEntity(
-                                    trackId = track.id,
-                                    title = null,
-                                    artist = null,
-                                    album = null,
-                                    genre = fetchedGenre,
-                                )
-                            // No LyricsCache.remove here: genre takes no part in the LRCLIB search,
-                            // and dropping the cache would cost a pointless refetch (same rule as in onEditSave)
-                            trackOverrideDao.set(updatedOverride)
-                        }
-                    }
-                }
+                fillReleaseInfo(db, track, tracksById[track.id]?.genre)?.let(showMessage)
             } finally {
                 fetchingInfo = false
             }
         }
     }
-    // "Fetch all" on Now: fills only what the track is missing, never replaces.
-    // Cover - only without any (no custom, no embedded / cover.jpg): MusicBrainz search, first confident candidate
-    // that really has an image, saved as this track's custom cover. Lyrics - only when not Found / Instrumental:
-    // LRCLIB again (e.g. no network last time). One snackbar with the outcome
+    // "Fetch all" on Now; the work is in OnlineFill.kt. Fresh lyrics in LyricsCache -> lyricsReload++,
+    // a key of Now's lyrics produceState, so Now re-reads the cache
     val onFetchAll: (Track) -> Unit = { track ->
         scope.launch {
             fetching = true
-            // finally - the button never stays disabled, even if something throws
             try {
-                // Outcome pieces, joined into one message; += on a MutableList is add()
-                val parts = mutableListOf<String>()
-
-                if (track.customArtwork == null && !hasFileArtwork(context, track.uri)) {
-                    // Blank album -> the title (for a single they are the same): only the album steps of the
-                    // chain auto-save, a match found by song name may sit on a compilation
-                    val r = searchCovers(
-                        album = track.album.orEmpty().ifBlank { track.title },
-                        artist = track.artist,
-                        title = track.title,
-                    )
-                    when (r) {
-                        is CoverSearchResult.Error -> parts += r.message
-                        is CoverSearchResult.Success -> {
-                            var saved = false
-                            for (c in pickAutoCandidates(r.items, r.step)) {
-                                try {
-                                    val name = ArtworkStorage.save(context, coverArtUrl(c.mbid, 500).toUri())
-                                    customArtworkDao.setAll(listOf(CustomArtworkEntity(track.id, name)))
-                                    trackReleaseInfoDao.setMbid(track.id, c.mbid)
-                                    parts += "Cover saved"
-                                    saved = true
-                                    break
-                                } catch (_: IOException) {
-                                    // 404 = this group has no image in Cover Art Archive (or the download failed):
-                                    // try the next candidate. "_" - the exception itself isn't needed
-                                }
-                            }
-                            if (!saved) {
-                                parts += "No cover found"
-                            }
-                        }
-                    }
-                }
-
-                // null in the cache = not loaded yet or the last try failed (Error isn't cached)
-                val cachedLyrics = LyricsCache.get(track.id)
-                if (cachedLyrics !is LyricsResult.Found && cachedLyrics !is LyricsResult.Instrumental) {
-                    // refresh = true: skips both caches, so a stored "nothing found" gets another try.
-                    // loadLyrics writes the answer into memory and the table itself
-                    val result = loadLyrics(track, userLyricsDao, lrcLibLyricsDao, refresh = true)
-                    lyricsReload++
-                    val lyricsMessage = when (result) {
-                        is LyricsResult.Found -> "Lyrics found"
-                        LyricsResult.NotFound -> "No lyrics found"
-                        is LyricsResult.Error -> result.message
-                        // Loading / Instrumental can't come out of fetchLyrics here
-                        else -> null
-                    }
-                    lyricsMessage?.let { parts += it }
-                }
-
-                showMessage(if (parts.isEmpty()) "Nothing missing" else parts.joinToString(" · "))
+                val result = fetchAllMissing(context, db, track)
+                if (result.lyricsReloaded) lyricsReload++
+                showMessage(result.message)
             } finally {
                 fetching = false
             }
@@ -766,47 +468,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             return@rememberLauncherForActivityResult
         }
 
-        scope.launch {
-            try {
-                val artworkDir = ArtworkStorage.dir(context)
-                // Reading the file and unpacking the covers is blocking disk work - off the main (UI) thread.
-                // A bare .json from an older version is still accepted; readBackupArchive tells the formats apart
-                val content = withContext(Dispatchers.IO) {
-                    val stream = context.contentResolver.openInputStream(uri)
-                        ?: error("Can't open file")
-                    stream.use { readBackupArchive(it, artworkDir) }
-                }
-
-                // rawTracks - file tags, not corrected ones: refs are matched by the tags that are the same on every device
-                val result = restoreBackup(
-                    content.backup,
-                    favoriteDao,
-                    playlistDao,
-                    userLyricsDao,
-                    lyricsOffsetDao,
-                    trackOverrideDao,
-                    customArtworkDao,
-                    artworkDir,
-                    rawTracks
-                )
-
-                // Images unpacked for tracks this device doesn't have, or for tracks that already had a cover,
-                // are referenced by no row - deleteIfUnused removes exactly those and keeps the rest
-                for (name in content.extracted) {
-                    ArtworkStorage.deleteIfUnused(context, customArtworkDao, name)
-                }
-
-                val covers = if (result.covers > 0) ", ${result.covers} covers" else ""
-                showMessage(
-                    "Restored ${result.playlists} playlists, ${result.matched} tracks, " +
-                        "${result.missing} not found" + covers
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showMessage("Import failed: ${e.message}")
-            }
-        }
+        // rawTracks - file tags, not corrected ones: refs are matched by the tags that are the same on every device
+        scope.launch { showMessage(importBackup(context, db, uri, rawTracks)) }
     }
     // CreateDocument - system "Save as" dialog; no storage permission needed, the user picks the place.
     // The lambda gets the chosen file's Uri, or null if the dialog was canceled
@@ -814,28 +477,8 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                // rawTracksById - refs carry the file tags, not corrected ones (see buildBackup)
-                val backupFile = buildBackup(
-                    favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, trackOverrideDao, customArtworkDao,
-                    ArtworkStorage.dir(context), rawTracksById
-                )
-                // Writing the archive is blocking disk work - move it off the main (UI) thread
-                withContext(Dispatchers.IO) {
-                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
-                    stream.use { writeBackupArchive(it, backupFile, ArtworkStorage.dir(context)) }
-                }
-                // The export may have landed in the backup folder; the new file is the newest, so it stays.
-                // Saved anywhere else, this finds nothing to do
-                trimBackupFolder()
-                showMessage("Backup saved")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showMessage("Backup failed: ${e.message}")
-            }
-        }
+        // rawTracksById - refs carry the file tags, not corrected ones (see collectBackup)
+        scope.launch { showMessage(exportBackup(context, db, uri, rawTracksById, autoBackup)) }
     }
     val detailListState = remember(openedList) { LazyListState() }
     // Same auto-scroll as Queue, for the opened playlist / Favorites. Third key: a new list state on every
@@ -976,15 +619,14 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 onExport = { exportLauncher.launch(manualBackupFileName(LocalDateTime.now())) },
                 themeSettings = themeSettings,
                 stats = libraryStats,
-                lyricsFolderName = lyricsFolderName,
-                // null - no initial location, the picker opens wherever it wants
-                onPickLyricsFolder = { folderLauncher.launch(null) },
-                onClearLyricsFolder = clearLyricsFolder,
+                lyricsFolderName = lyricsFolderAccess.name,
+                onPickLyricsFolder = lyricsFolderAccess.pick,
+                onClearLyricsFolder = lyricsFolderAccess.clear,
                 onClearLyricsCache = clearLyricsCache,
                 autoBackup = autoBackup,
-                backupFolderName = backupFolderName,
-                onPickBackupFolder = { backupFolderLauncher.launch(null) },
-                onClearBackupFolder = clearBackupFolder,
+                backupFolderName = backupFolderAccess.name,
+                onPickBackupFolder = backupFolderAccess.pick,
+                onClearBackupFolder = backupFolderAccess.clear,
             )
             else when (currentTab) {
                 Tab.QUEUE -> QueueScreen(
