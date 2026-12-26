@@ -3,7 +3,6 @@ package io.github.ginchanyo.yorozuya
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -13,27 +12,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,11 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
@@ -327,7 +310,6 @@ fun AppScaffold(themeSettings: ThemeSettings) {
         player.queueIds.mapNotNull { tracksById[it] }
     }
 
-
     var queueTabSource by remember { mutableStateOf<QueueSource>(player.activeSource ?: QueueSource.Library) }
 
     val queueSourceIds by remember(queueTabSource) {
@@ -497,92 +479,28 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // the bars take, so content isn't drawn under them
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        // Custom look instead of the default full-width Snackbar: a small pill sized to its text.
-        // SnackbarHost's trailing lambda is called for each message; data.visuals.message - the text given to showSnackbar.
-        // Scaffold places the host above bottomBar and centers it horizontally
-        snackbarHost = {
-            SnackbarHost(snackbarHostState) { data ->
-                // No width modifier - Surface is only as wide as its text, that's what makes it small.
-                // RoundedCornerShape(50) - 50 percent of the height, fully round ends (4.dp would be a fixed radius).
-                // inverseSurface/inverseOnSurface - same colors the default Snackbar uses (dark bubble in light theme).
-                // contentColor - Text inside takes it automatically, no color = needed
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                ) {
-                    Text(
-                        text = data.visuals.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                }
-            }
-        },
-        // Column - mini player stacked above the navigation bar. Scaffold measures the whole bottomBar,
-        // so innerPadding grows by the bar's height automatically and screens need no manual bottom padding.
+        snackbarHost = { PillSnackbarHost(snackbarHostState) },
         // Hidden while the lyrics editor is open: a tab tap would drop edits
         bottomBar = {
             if (lyricsEditorTrackId == null) {
-                Column {
-                    // Hidden on the "Now" tab: that screen already shows the same controls
-                    if (currentTrack != null && currentTab != Tab.NOW_PLAYING) {
-                        NowPlayingBar(
-                            track = currentTrack,
-                            isPlaying = player.isPlaying,
-                            onPreviousClick = { player.previous() },
-                            onNextClick = { player.next() },
-                            onPlayPauseClick = { player.togglePlayPause() },
-                            onClick = { currentTab = Tab.NOW_PLAYING },
-                            player = player
-                        )
-                    }
-                    // Default height is 80dp. NavigationBar adds the system gesture bar inset inside its own height,
-                    // so a plain height(68.dp) would squeeze the icons - add the inset on top.
-                    // asPaddingValues() turns insets into dp paddings; calculateBottomPadding() - the bottom one
-                    NavigationBar(
-                        modifier = Modifier.height(
-                            68.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        )
-                    ) {
-                        // entries - list of all enum values in declaration order (like Enum.GetValues in C#)
-                        Tab.entries.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab; showSettings = false },
-                                // painterResource - loads the vector drawable by its id; Icon tints it with the theme color
-                                // (selected/unselected colors come from NavigationBarItem)
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(tab.icon),
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = null
-                            )
-                        }
-                    }
-                }
+                AppBottomBar(
+                    currentTab = currentTab,
+                    currentTrack = currentTrack,
+                    player = player,
+                    onTabClick = { tab ->
+                        currentTab = tab
+                        showSettings = false
+                    },
+                    onMiniPlayerClick = { currentTab = Tab.NOW_PLAYING },
+                )
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)) {
             if (lyricsEditorTrack != null) {
-                val rawText = when (val r = LyricsCache.get(lyricsEditorTrack.id)) {
-                    is LyricsResult.Found -> r.synced ?: r.plain ?: ""
-                    else -> ""
-                }
-
-                // Bake the offset into the times so the editor shows what is heard. lyricsOffset belongs to
-                // the playing track, which is the edited one when the editor opens; after recreation
-                // rememberSaveable keeps its own text and ignores initialText
-                val offset = lyricsOffset ?: 0L
-                val initialText = if (offset != 0L) {
-                    editorLinesToText(textToEditorLines(rawText).shifted(offset))
-                } else {
-                    rawText
-                }
+                // lyricsOffset belongs to the playing track, which is the edited one when the editor opens;
+                // after recreation rememberSaveable keeps the editor's own text and ignores initialText
+                val initialText = editorInitialText(LyricsCache.get(lyricsEditorTrack.id), lyricsOffset ?: 0L)
 
                 LyricsEditorScreen(
                     track = lyricsEditorTrack,
@@ -666,65 +584,52 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     lyricsReload = lyricsReload,
                 )
 
-                Tab.PLAYLISTS -> when (val target = openedList) {
-                    null -> PlaylistsScreen(
-                        playlists = playlists,
-                        favoritesCount = favoritesCount,
-                        counts = countsById,
-                        onOpen = { openedList = it },
-                        onCreate = { name ->
-                            scope.launch {
-                                val id = playlistDao.createPlaylist(PlaylistEntity(name = name))
-                                openedList = PlaylistTarget.Custom(id)
+                // The database side of the Lists tab; what each list allows is decided in PlaylistsTab
+                Tab.PLAYLISTS -> PlaylistsTab(
+                    opened = openedList,
+                    playlists = playlists,
+                    favoritesCount = favoritesCount,
+                    counts = countsById,
+                    openedTracks = openedTracks,
+                    player = player,
+                    detailListState = detailListState,
+                    onOpen = { openedList = it },
+                    onCreate = { name ->
+                        scope.launch {
+                            val id = playlistDao.createPlaylist(PlaylistEntity(name = name))
+                            openedList = PlaylistTarget.Custom(id)
+                        }
+                    },
+                    onDelete = { target ->
+                        scope.launch {
+                            playlistDao.deletePlaylist(target.id)
+                            val deleted = target.queueSource
+                            player.forgetSource(deleted)
+                            if (queueTabSource == deleted) {
+                                queueTabSource = QueueSource.Library
+                            }
+                            openedList = null
+                        }
+                    },
+                    onRemoveTrack = { target, track ->
+                        scope.launch {
+                            when (target) {
+                                PlaylistTarget.Favorites -> favoriteDao.remove(track.id)
+                                is PlaylistTarget.Custom -> playlistDao.removeTrack(target.id, track.id)
+                            }
+                            showMessage("Removed \"${track.title}\"")
+                        }
+                    },
+                    onRename = { target, newName -> scope.launch { playlistDao.rename(target.id, newName) } },
+                    onReorder = { target, ids ->
+                        scope.launch {
+                            when (target) {
+                                PlaylistTarget.Favorites -> favoriteDao.reorder(ids)
+                                is PlaylistTarget.Custom -> playlistDao.reorder(target.id, ids)
                             }
                         }
-                    )
-
-                    else -> PlaylistDetailScreen(
-                        title = when (target) {
-                            PlaylistTarget.Favorites -> "Favorites"
-                            is PlaylistTarget.Custom -> playlists.firstOrNull { it.id == target.id }?.name ?: ""
-                        },
-                        tracks = openedTracks,
-                        source = when (target) {
-                            PlaylistTarget.Favorites -> QueueSource.Favorites
-                            is PlaylistTarget.Custom -> QueueSource.Playlist(target.id)
-                        },
-                        player = player,
-                        listState = detailListState,
-                        onBack = { openedList = null },
-                        onDelete = if (target is PlaylistTarget.Custom) {
-                            {
-                                scope.launch {
-                                    playlistDao.deletePlaylist(target.id)
-                                    val deleted = QueueSource.Playlist(target.id)
-                                    player.forgetSource(deleted)
-                                    if (queueTabSource == deleted) {
-                                        queueTabSource = QueueSource.Library
-                                    }
-                                    openedList = null
-                                }
-                            }
-                        } else null,
-                        onRemoveTrack = { track ->
-                            scope.launch {
-                                when (target) {
-                                    PlaylistTarget.Favorites -> favoriteDao.remove(track.id)
-                                    is PlaylistTarget.Custom -> playlistDao.removeTrack(target.id, track.id)
-                                }
-                                showMessage("Removed \"${track.title}\"")
-                            }
-                        },
-                        onRename = if (target is PlaylistTarget.Custom) {
-                            { newName -> scope.launch { playlistDao.rename(target.id, newName) } }
-                        } else null,
-                        // when over the sealed interface: every list type is covered, so the result is never null
-                        onReorder = when (target) {
-                            PlaylistTarget.Favorites -> { ids -> scope.launch { favoriteDao.reorder(ids) } }
-                            is PlaylistTarget.Custom -> { ids -> scope.launch { playlistDao.reorder(target.id, ids) } }
-                        }
-                    )
-                }
+                    },
+                )
 
                 Tab.STORAGE -> FoldersScreen(allTracks = allTracks, library = library)
                 Tab.DOWNLOADER -> Placeholder("Get")
@@ -791,16 +696,5 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                 )
             }
         }
-    }
-}
-
-// Temporary screen for tabs that aren't implemented yet
-@Composable
-private fun Placeholder(name: String) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Text("$name - in development")
     }
 }

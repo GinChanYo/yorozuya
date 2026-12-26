@@ -221,4 +221,42 @@ class LyricsEditorModelTest {
 
         assertEquals(emptyList<TagChange>(), tagChanges("Idol", "YOASOBI", null, item))
     }
+
+    // The editor opens on what is heard: synced lyrics win over plain, the offset is baked into the times
+    @Test
+    fun editorInitialText_prefersSyncedAndAppliesOffset() {
+        val cached = LyricsResult.Found(plain = "plain", synced = "[00:01.00] a\n[00:02.50] b")
+
+        assertEquals("[00:01.00] a\n[00:02.50] b", editorInitialText(cached, 0))
+        assertEquals("[00:01.50] a\n[00:03.00] b", editorInitialText(cached, 500))
+        // A negative offset never pushes a time below zero
+        assertEquals("[00:00.00] a\n[00:01.00] b", editorInitialText(cached, -1500))
+    }
+
+    @Test
+    fun editorInitialText_fallsBackToPlainOrEmpty() {
+        assertEquals("plain", editorInitialText(LyricsResult.Found(plain = "plain", synced = null), 0))
+        // Nothing usable cached: the editor starts empty
+        assertEquals("", editorInitialText(null, 0))
+        assertEquals("", editorInitialText(LyricsResult.NotFound, 300))
+    }
+
+    // "Replace" in "Use tags from LRCLIB?": changed fields take the result's value, the rest stay as they are
+    @Test
+    fun valueFor_takesChangedFieldsAndKeepsTheRest() {
+        val changes = listOf(TagChange(TagField.ARTIST, old = "yoasobi", new = "YOASOBI"))
+
+        assertEquals("YOASOBI", changes.valueFor(TagField.ARTIST, "yoasobi"))
+        assertEquals("Idol", changes.valueFor(TagField.TITLE, "Idol"))
+        // A missing tag stays "no correction"
+        assertEquals("", changes.valueFor(TagField.ALBUM, null))
+    }
+
+    @Test
+    fun lrcFileName_swapsOnlyTheLastExtension() {
+        assertEquals("01 Song.lrc", lrcFileName("01 Song.flac"))
+        assertEquals("a.b.c.lrc", lrcFileName("a.b.c.mp3"))
+        // No extension at all: .lrc is simply appended
+        assertEquals("Song.lrc", lrcFileName("Song"))
+    }
 }

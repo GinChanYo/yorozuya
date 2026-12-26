@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
@@ -48,16 +49,11 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-
-// A normal .lrc file is a few KB; anything above this is surely not lyrics
-private const val MAX_LRC_BYTES = 1_000_000L
-
+// The lyrics editor: Plain tab (free text, search, paste, open/save .lrc) and Synced tab (stamping lines while
+// the track plays). Edits stay local until ✓; the file work is in LrcFiles.kt, the text rules in LyricsEditorModel.kt
 @Composable
 fun LyricsEditorScreen(
     track: Track,
@@ -125,17 +121,7 @@ fun LyricsEditorScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                // Disk work off the main thread
-                val loaded = withContext(Dispatchers.IO) {
-                    // "*/*" lets the user pick any file: refuse big ones (an mp3) before reading them as text.
-                    // A normal .lrc is a few KB
-                    val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                    if (size > MAX_LRC_BYTES) error("File is too large")
-                    val stream = context.contentResolver.openInputStream(uri) ?: error("Can't open file")
-                    // UTF-8 only: old Shift-JIS/GBK files come out garbled
-                    stream.bufferedReader().use { it.readText() }
-                }
-                replaceText(loaded)
+                replaceText(readLrcFile(context, uri))
             } catch (e: CancellationException) {
                 // Never swallow cancellation, the coroutine must be able to stop
                 throw e
@@ -145,25 +131,17 @@ fun LyricsEditorScreen(
         }
     }
 
-    // Shared by both export paths (lyrics folder and "Save as" dialog). Local function: sees track, text
-    // and context like a closure; errors are handled by the caller, which also shows the message
-    suspend fun writeLrc(uri: Uri) {
-        val lrc = buildLrcFile(track.title, track.artist, track.album, text)
-        // Writing a file is blocking disk work - move it off the main (UI) thread
-        withContext(Dispatchers.IO) {
-            val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
-            stream.use { it.write(lrc.toByteArray()) }
-        }
-    }
+    // The file contents of an export, built from the text as it is at the moment of saving
+    fun lrcContents() = buildLrcFile(track.title, track.artist, track.album, text)
 
-    // System "Save as" dialog for .lrc; octet-stream so the provider doesn't append .txt.
+    // System "Save as" dialog for .lrc; octet-stream so the provider doesn't append .txt
     val lrcExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                writeLrc(uri)
+                writeLrcFile(context, uri, lrcContents())
                 showMessage("Lyrics exported")
             } catch (e: CancellationException) {
                 throw e
@@ -176,29 +154,20 @@ fun LyricsEditorScreen(
     // Export button: with a lyrics folder set, writes song.lrc there directly (overwriting an older export);
     // no folder or no access to it -> the "Save as" dialog above
     fun exportLrc() {
-        val fileName = track.fileName.substringBeforeLast('.') + ".lrc"
-        val folder = lyricsFolderUri?.let { DocumentFile.fromTreeUri(context, it) }
-        if (folder == null) {
+        val fileName = lrcFileName(track.fileName)
+        if (lyricsFolderUri == null) {
             lrcExportLauncher.launch(fileName)
             return
         }
         scope.launch {
             try {
-                // Document provider calls (canWrite/findFile/createFile/name) are queries to another process
-                // and can block, so all of them run on IO. "to" builds a Pair (like a C# tuple),
-                // destructured into two vals right away
-                val (target, folderName) = withContext(Dispatchers.IO) {
-                    val file = if (!folder.canWrite()) null
-                    else folder.findFile(fileName)
-                        ?: folder.createFile("application/octet-stream", fileName)
-                    file to folder.name
-                }
+                val target = lyricsFolderTarget(context, lyricsFolderUri, fileName)
                 if (target == null) {
                     showMessage("Lyrics folder unavailable")
                     lrcExportLauncher.launch(fileName)
                 } else {
-                    writeLrc(target.uri)
-                    showMessage("Saved to $folderName/$fileName")
+                    writeLrcFile(context, target.uri, lrcContents())
+                    showMessage("Saved to ${target.folderName}/$fileName")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -232,136 +201,52 @@ fun LyricsEditorScreen(
             .fillMaxSize()
             .imePadding()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(requestClose) {
-                Icon(painterResource(R.drawable.ic_close), contentDescription = "Close")
-            }
-            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                SegmentedButton(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                ) { Text("Plain") }
-                SegmentedButton(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-                ) { Text("Synced") }
-            }
-            IconButton(onClick = requestSave) {
-                Icon(painterResource(R.drawable.ic_check), contentDescription = "Apply")
-            }
-        }
+        EditorTopBar(tab = tab, onTabChange = { tab = it }, onClose = requestClose, onSave = requestSave)
         when (tab) {
-            0 -> Column(Modifier.weight(1f)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(8.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { showSearch = true }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_search),
-                            contentDescription = "Search lyrics"
-                        )
+            0 -> PlainTab(
+                text = text,
+                onTextChange = { text = it },
+                onSearch = { showSearch = true },
+                onPaste = {
+                    // getClipEntry is a suspend function, so it runs in a coroutine started from onClick
+                    scope.launch {
+                        val pasted = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()
+                        if (pasted.isNullOrBlank()) showMessage("Clipboard is empty")
+                        else replaceText(pasted)
                     }
-                    IconButton(onClick = {
-                        // getClipEntry is a suspend function, so it runs in a coroutine started from onClick
-                        scope.launch {
-                            val pasted = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()
-                            if (pasted.isNullOrBlank()) showMessage("Clipboard is empty")
-                            else replaceText(pasted)
-                        }
-                    }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_content_paste),
-                            contentDescription = "Paste from clipboard"
-                        )
-                    }
-                    // .lrc has no standard MIME type, so any file is allowed
-                    IconButton(onClick = { lrcImportLauncher.launch(arrayOf("*/*")) }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_folder_open),
-                            contentDescription = "Open .lrc file"
-                        )
-                    }
-                    IconButton(
-                        onClick = { exportLrc() },
-                        enabled = text.isNotBlank()
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_save),
-                            contentDescription = "Save .lrc file"
-                        )
-                    }
-                    // Clear sits on the far right, away from the other buttons, so it's harder to hit by accident
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { replaceText("") }, enabled = text.isNotEmpty()) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_clear_all),
-                            contentDescription = "Clear"
-                        )
-                    }
-                }
-            }
+                },
+                // .lrc has no standard MIME type, so any file is allowed
+                onOpen = { lrcImportLauncher.launch(arrayOf("*/*")) },
+                onExport = { exportLrc() },
+                onClear = { replaceText("") },
+                modifier = Modifier.weight(1f)
+            )
 
-            // Synced tab: lines on top, player controls at the bottom (Plain doesn't need them)
-            1 -> Column(Modifier.weight(1f)) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(lines) { index, line ->
-                        EditorLineCard(
-                            line = line,
-                            isTarget = index == activeIndex,
-                            active = active,
-                            expanded = index == adjustIndex,
-                            onToggleAdjust = { adjustIndex = if (adjustIndex == index) null else index },
-                            onSelect = { activeIndex = index },
-                            onStamp = {
-                                text = editorLinesToText(lines.withTime(index, player.currentPositionNow()))
-                                activeIndex = index + 1
-                            },
-                            onPlay = {
-                                line.timeMs?.let { player.seekTo(it) }
-                                if (!player.isPlaying) player.togglePlayPause()
-                            },
-                            onShift = { delta ->
-                                val current = line.timeMs ?: return@EditorLineCard
-                                val newTime = (current + delta).coerceAtLeast(0L)
-                                text = editorLinesToText(lines.withTime(index, newTime))
-                            },
-                        )
+            1 -> SyncedTab(
+                lines = lines,
+                listState = listState,
+                activeIndex = activeIndex,
+                adjustIndex = adjustIndex,
+                active = active,
+                player = player,
+                onSelect = { index -> activeIndex = index },
+                onToggleAdjust = { index -> adjustIndex = if (adjustIndex == index) null else index },
+                onStamp = { index ->
+                    text = editorLinesToText(lines.withTime(index, player.currentPositionNow()))
+                    activeIndex = index + 1
+                },
+                onShift = { index, delta ->
+                    lines[index].timeMs?.let { current ->
+                        val newTime = (current + delta).coerceAtLeast(0L)
+                        text = editorLinesToText(lines.withTime(index, newTime))
                     }
-                }
-                EditorPlayerBar(
-                    player = player,
-                    active = active,
-                    onStart = {
-                        if (player.playFromStart(track.id)) started = true
-                        else showMessage("Track is not in the queue")
-                    }
-                )
-            }
+                },
+                onStart = {
+                    if (player.playFromStart(track.id)) started = true
+                    else showMessage("Track is not in the queue")
+                },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 
@@ -380,90 +265,223 @@ fun LyricsEditorScreen(
     }
 
     if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            title = { Text("Discard changes?") },
-            text = { Text("Your edits to the lyrics will be lost.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDiscardDialog = false
-                    onClose()
-                }) {
-                    Text("Discard")
-                }
+        DiscardChangesDialog(
+            onDiscard = {
+                showDiscardDialog = false
+                onClose()
             },
-            dismissButton = {
-                TextButton(onClick = { showDiscardDialog = false }) {
-                    Text("Keep editing")
-                }
-            }
+            onDismiss = { showDiscardDialog = false }
         )
     }
 
     if (showUnstampedDialog) {
-        val unstampedCount = lines.count { it.timeMs == null }
-        AlertDialog(
-            onDismissRequest = { showUnstampedDialog = false },
-            title = { Text("Unstamped lines") },
-            text = {
-                Text(if(unstampedCount == 1) "1 line has" else "$unstampedCount lines have no timestamp and won't be shown in synced lyrics.")
+        UnstampedLinesDialog(
+            count = lines.count { it.timeMs == null },
+            onSaveAnyway = {
+                showUnstampedDialog = false
+                onSave(text)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showUnstampedDialog = false
-                    onSave(text)
-                }) {
-                    Text("Save anyway")
+            onStampThem = {
+                val firstUnstamped = lines.indexOfFirst { it.timeMs == null }
+                showUnstampedDialog = false
+                tab = 1
+                if (firstUnstamped >= 0) {
+                    activeIndex = firstUnstamped
                 }
+                adjustIndex = null
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    val firstUnstamped = lines.indexOfFirst { it.timeMs == null }
-                    showUnstampedDialog = false
-                    tab = 1
-                    if (firstUnstamped >= 0) {
-                        activeIndex = firstUnstamped
-                    }
-                    adjustIndex = null
-                }) {
-                    Text("Stamp them")
-                }
-            }
+            onDismiss = { showUnstampedDialog = false }
         )
     }
-    // Lists only the differing fields ("Artist: yoasobi → YOASOBI"); Replace saves them as tag corrections
+
     if (pendingTagChanges.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { pendingTagChanges = emptyList() },
-            title = { Text("Use tags from LRCLIB?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    pendingTagChanges.forEach { c ->
-                        Text("${c.field.label}: ${c.old ?: "—"} → ${c.new}")
-                    }
-                }
+        UseLrcLibTagsDialog(
+            changes = pendingTagChanges,
+            onReplace = {
+                val changes = pendingTagChanges
+                pendingTagChanges = emptyList()
+                onApplyTags(
+                    changes.valueFor(TagField.TITLE, track.title),
+                    changes.valueFor(TagField.ARTIST, track.artist),
+                    changes.valueFor(TagField.ALBUM, track.album),
+                )
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    // New value for a changed field, the current one for the rest (null tag -> "", i.e. no correction)
-                    fun valueOf(field: TagField, current: String?) =
-                        pendingTagChanges.find { it.field == field }?.new ?: current ?: ""
-                    val newTitle = valueOf(TagField.TITLE, track.title)
-                    val newArtist = valueOf(TagField.ARTIST, track.artist)
-                    val newAlbum = valueOf(TagField.ALBUM, track.album)
-                    pendingTagChanges = emptyList()
-                    onApplyTags(newTitle, newArtist, newAlbum)
-                }) {
-                    Text("Replace")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingTagChanges = emptyList() }) {
-                    Text("Keep")
-                }
-            }
+            onDismiss = { pendingTagChanges = emptyList() }
         )
     }
+}
+
+// ✕ | Plain / Synced | ✓
+@Composable
+private fun EditorTopBar(tab: Int, onTabChange: (Int) -> Unit, onClose: () -> Unit, onSave: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClose) {
+            Icon(painterResource(R.drawable.ic_close), contentDescription = "Close")
+        }
+        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+            SegmentedButton(
+                selected = tab == 0,
+                onClick = { onTabChange(0) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+            ) { Text("Plain") }
+            SegmentedButton(
+                selected = tab == 1,
+                onClick = { onTabChange(1) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+            ) { Text("Synced") }
+        }
+        IconButton(onClick = onSave) {
+            Icon(painterResource(R.drawable.ic_check), contentDescription = "Apply")
+        }
+    }
+}
+
+// Plain tab: the whole text in one field, tools below it
+@Composable
+private fun PlainTab(
+    text: String,
+    onTextChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onPaste: () -> Unit,
+    onOpen: () -> Unit,
+    onExport: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(8.dp)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onSearch) {
+                Icon(painter = painterResource(R.drawable.ic_search), contentDescription = "Search lyrics")
+            }
+            IconButton(onClick = onPaste) {
+                Icon(painter = painterResource(R.drawable.ic_content_paste), contentDescription = "Paste from clipboard")
+            }
+            IconButton(onClick = onOpen) {
+                Icon(painter = painterResource(R.drawable.ic_folder_open), contentDescription = "Open .lrc file")
+            }
+            IconButton(onClick = onExport, enabled = text.isNotBlank()) {
+                Icon(painter = painterResource(R.drawable.ic_save), contentDescription = "Save .lrc file")
+            }
+            // Clear sits on the far right, away from the other buttons, so it's harder to hit by accident
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onClear, enabled = text.isNotEmpty()) {
+                Icon(painter = painterResource(R.drawable.ic_clear_all), contentDescription = "Clear")
+            }
+        }
+    }
+}
+
+// Synced tab: lines on top, player controls at the bottom (Plain doesn't need them).
+// Every change to the text goes up with the line's index; playing from a line needs only the player
+@Composable
+private fun SyncedTab(
+    lines: List<EditorLine>,
+    listState: LazyListState,
+    activeIndex: Int,
+    adjustIndex: Int?,
+    active: Boolean,
+    player: PlayerState,
+    onSelect: (Int) -> Unit,
+    onToggleAdjust: (Int) -> Unit,
+    onStamp: (Int) -> Unit,
+    onShift: (index: Int, deltaMs: Long) -> Unit,
+    onStart: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(lines) { index, line ->
+                EditorLineCard(
+                    line = line,
+                    isTarget = index == activeIndex,
+                    active = active,
+                    expanded = index == adjustIndex,
+                    onToggleAdjust = { onToggleAdjust(index) },
+                    onSelect = { onSelect(index) },
+                    onStamp = { onStamp(index) },
+                    onPlay = {
+                        line.timeMs?.let { player.seekTo(it) }
+                        if (!player.isPlaying) player.togglePlayPause()
+                    },
+                    onShift = { delta -> onShift(index, delta) },
+                )
+            }
+        }
+        EditorPlayerBar(player = player, active = active, onStart = onStart)
+    }
+}
+
+@Composable
+private fun DiscardChangesDialog(onDiscard: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Discard changes?") },
+        text = { Text("Your edits to the lyrics will be lost.") },
+        confirmButton = { TextButton(onClick = onDiscard) { Text("Discard") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep editing") } }
+    )
+}
+
+// "Stamp them" jumps to the first unstamped line in the Synced tab; "Save anyway" keeps them as plain lines
+// that Now won't show
+@Composable
+private fun UnstampedLinesDialog(
+    count: Int,
+    onSaveAnyway: () -> Unit,
+    onStampThem: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val subject = if (count == 1) "1 line has" else "$count lines have"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unstamped lines") },
+        text = { Text("$subject no timestamp and won't be shown in synced lyrics.") },
+        confirmButton = { TextButton(onClick = onSaveAnyway) { Text("Save anyway") } },
+        dismissButton = { TextButton(onClick = onStampThem) { Text("Stamp them") } }
+    )
+}
+
+// Lists only the differing fields ("Artist: yoasobi → YOASOBI"); Replace saves them as tag corrections
+@Composable
+private fun UseLrcLibTagsDialog(changes: List<TagChange>, onReplace: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Use tags from LRCLIB?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                changes.forEach { c ->
+                    Text("${c.field.label}: ${c.old ?: "—"} → ${c.new}")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onReplace) { Text("Replace") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep") } }
+    )
 }
 
 // One line of the Synced tab: stopwatch + time | text | play from this line.

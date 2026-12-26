@@ -1,6 +1,12 @@
 package io.github.ginchanyo.yorozuya
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 
 // enum class - fixed set of values, like enum in C#. Each tab knows its own label and icon.
 // icon - id of a vector drawable in res/drawable. R.drawable.ic_queue is a generated Int constant,
@@ -15,4 +21,15 @@ enum class Tab(val label: String, @param:DrawableRes val icon: Int){
     PLAYLISTS("Lists", R.drawable.ic_playlists),
     STORAGE("Folders", R.drawable.ic_folder),
     DOWNLOADER("Get", R.drawable.ic_download)
+}
+
+// Temporary screen for tabs that aren't implemented yet ("Get" until 0.7)
+@Composable
+fun Placeholder(name: String) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("$name - in development")
+    }
 }

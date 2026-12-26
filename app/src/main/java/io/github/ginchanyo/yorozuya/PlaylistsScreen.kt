@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,52 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Alignment
+
+// The "Lists" tab as a whole: the list of playlists, or one opened list (Favorites or a playlist).
+// It decides what an opened list allows - Favorites can't be renamed or deleted - and leaves the database
+// to AppScaffold: every change goes out as a callback carrying the list it belongs to
+@Composable
+fun PlaylistsTab(
+    opened: PlaylistTarget?,
+    playlists: List<PlaylistEntity>,
+    favoritesCount: Int,
+    counts: Map<Long, Int>,
+    openedTracks: List<Track>,
+    player: PlayerState,
+    detailListState: LazyListState,
+    // null = back to the list of playlists
+    onOpen: (PlaylistTarget?) -> Unit,
+    onCreate: (String) -> Unit,
+    onDelete: (PlaylistTarget.Custom) -> Unit,
+    onRemoveTrack: (PlaylistTarget, Track) -> Unit,
+    onRename: (PlaylistTarget.Custom, String) -> Unit,
+    onReorder: (PlaylistTarget, List<Long>) -> Unit,
+) {
+    if (opened == null) {
+        PlaylistsScreen(
+            playlists = playlists,
+            favoritesCount = favoritesCount,
+            onOpen = onOpen,
+            onCreate = onCreate,
+            counts = counts
+        )
+        return
+    }
+    // as? - safe cast: the playlist itself, or null for Favorites. A null callback hides the action
+    val custom = opened as? PlaylistTarget.Custom
+    PlaylistDetailScreen(
+        title = opened.title(playlists),
+        tracks = openedTracks,
+        source = opened.queueSource,
+        player = player,
+        listState = detailListState,
+        onBack = { onOpen(null) },
+        onDelete = if (custom != null) { { onDelete(custom) } } else null,
+        onRemoveTrack = { track -> onRemoveTrack(opened, track) },
+        onRename = if (custom != null) { { name -> onRename(custom, name) } } else null,
+        onReorder = { ids -> onReorder(opened, ids) },
+    )
+}
 
 // "Lists" tab: header, Favorites, custom playlists with track counts, "New Playlist".
 // Knows nothing about the database: data comes in, taps go out as callbacks.

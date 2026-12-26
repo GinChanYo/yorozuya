@@ -46,6 +46,16 @@ fun List<EditorLine>.shifted(deltaMs: Long): List<EditorLine> {
     return map { it.copy(timeMs = it.timeMs?.let { (it + deltaMs).coerceAtLeast(0L) }) }
 }
 
+// The text the editor opens with: the cached lyrics (synced preferred, else plain; nothing cached -> empty),
+// with the manual offset baked into the times, so the editor shows what is heard
+fun editorInitialText(cached: LyricsResult?, offsetMs: Long): String {
+    val raw = when (cached) {
+        is LyricsResult.Found -> cached.synced ?: cached.plain ?: ""
+        else -> ""
+    }
+    return if (offsetMs != 0L) editorLinesToText(textToEditorLines(raw).shifted(offsetMs)) else raw
+}
+
 fun editorTextToFound(text: String): LyricsResult.Found? {
     val lines = textToEditorLines(text)
     if (lines.isEmpty()) return null
@@ -107,3 +117,8 @@ fun tagChanges(
         diff(TagField.ALBUM, album, item.albumName)
     )
 }
+
+// The value a "Replace" in "Use tags from LRCLIB?" saves for one field: the result's value when that field
+// changed, the current tag otherwise (a missing tag becomes "", i.e. no correction)
+fun List<TagChange>.valueFor(field: TagField, current: String?): String =
+    find { it.field == field }?.new ?: current ?: ""

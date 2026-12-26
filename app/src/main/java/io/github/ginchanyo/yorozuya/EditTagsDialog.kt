@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -110,140 +111,39 @@ fun EditTagsDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Cover row: thumbnail with ✕ in the corner, stacked source buttons on the right
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box {
-                        ArtworkThumb(
-                            model = previewModel,
-                            size = 72.dp,
-                        )
-                        if (showClearCover) {
-                            IconButton(
-                                onClick = {
-                                    pickedUri = null
-                                    removeCover = current.customArtwork != null
-                                },
-                                // Round semi-transparent backing keeps the ✕ visible on any cover
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(24.dp)
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), CircleShape),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = "Remove cover",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
+                CoverRow(
+                    previewModel = previewModel,
+                    showClear = showClearCover,
+                    onClear = {
+                        pickedUri = null
+                        removeCover = current.customArtwork != null
+                    },
+                    onFromPhone = {
+                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onMusicBrainz = { showCoverSearch = true },
+                )
 
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                pickImage.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_folder_open),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            // Standard gap between a button's icon and its text
-                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                            Text("From phone")
-                        }
-
-                        OutlinedButton(
-                            onClick = { showCoverSearch = true },
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                            Text("MusicBrainz")
-                        }
-                    }
-                }
-
-                // Only with a pending cover change and an album of more than one track.
-                // clickable on the whole Row: tapping the text toggles the checkbox too
+                // Only with a pending cover change and an album of more than one track
                 if (hasCoverChange && albumSize > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { applyToAlbum = !applyToAlbum },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = applyToAlbum,
-                            onCheckedChange = { applyToAlbum = it },
-                        )
-                        Text(
-                            text = "Apply to whole album ($albumSize tracks)",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    ApplyToAlbumRow(
+                        checked = applyToAlbum,
+                        albumSize = albumSize,
+                        onCheckedChange = { applyToAlbum = it },
+                    )
                 }
 
-                // label - floating name of the field; placeholder - shown only while the field is empty,
-                // and an empty field means "use the file tag", so it shows exactly that tag
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    singleLine = true,
-                    label = { Text("Title") },
-                    placeholder = { Text(original.title) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = artist,
-                    onValueChange = { artist = it },
-                    singleLine = true,
-                    label = { Text("Artist") },
-                    placeholder = { Text(original.artist ?: "") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = album,
-                    onValueChange = { album = it },
-                    singleLine = true,
-                    label = { Text("Album") },
-                    placeholder = { Text(original.album ?: "") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                TagInput("Title", title, { title = it }, fileTag = original.title)
+                TagInput("Artist", artist, { artist = it }, fileTag = original.artist)
+                TagInput("Album", album, { album = it }, fileTag = original.album)
 
                 TextButton(onClick = { showMore = !showMore }) {
                     Text(if (showMore) "Hide extra tags" else "More tags")
                 }
 
                 if (showMore) {
-                    OutlinedTextField(
-                        value = albumArtist,
-                        onValueChange = { albumArtist = it },
-                        singleLine = true,
-                        label = { Text("Album artist") },
-                        placeholder = { Text(original.albumArtist ?: "") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = genre,
-                        onValueChange = { genre = it },
-                        singleLine = true,
-                        label = { Text("Genre") },
-                        placeholder = { Text(original.genre ?: "") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    TagInput("Album artist", albumArtist, { albumArtist = it }, fileTag = original.albumArtist)
+                    TagInput("Genre", genre, { genre = it }, fileTag = original.genre)
                 }
             }
         },
@@ -252,12 +152,7 @@ fun EditTagsDialog(
                 onClick = {
                     val override = buildOverride(original, title, artist, album, albumArtist, genre)
                     // Nothing changed compared to what is shown -> no tag write, no lyrics re-fetch
-                    val unchanged = (override?.title ?: original.title) == current.title &&
-                            (override?.artist ?: original.artist) == current.artist &&
-                            (override?.album ?: original.album) == current.album &&
-                            (override?.albumArtist ?: original.albumArtist) == current.albumArtist &&
-                            (override?.genre ?: original.genre) == current.genre
-                    val tagsChanged = !unchanged
+                    val tagsChanged = !showsSameTags(override, original, current)
                     // Pending cover change -> CoverEdit; nothing touched -> null
                     val cover = when {
                         pickedUri != null -> CoverEdit(pickedUri, applyToAlbum, pickedMbid)
@@ -315,4 +210,101 @@ fun EditTagsDialog(
             onDismiss = { showCoverSearch = false },
         )
     }
+}
+
+// True when saving this override would show exactly the tags shown now: every field is either corrected to
+// the same value or falls back to a file tag equal to the current one. null override = all file tags
+private fun showsSameTags(override: TrackOverrideEntity?, original: Track, current: Track): Boolean =
+    (override?.title ?: original.title) == current.title &&
+            (override?.artist ?: original.artist) == current.artist &&
+            (override?.album ?: original.album) == current.album &&
+            (override?.albumArtist ?: original.albumArtist) == current.albumArtist &&
+            (override?.genre ?: original.genre) == current.genre
+
+// Cover row: thumbnail with ✕ in the corner, stacked source buttons on the right.
+// previewModel - what Save would give (Coil model: picked Uri, file or TrackArtwork)
+@Composable
+private fun CoverRow(
+    previewModel: Any,
+    showClear: Boolean,
+    onClear: () -> Unit,
+    onFromPhone: () -> Unit,
+    onMusicBrainz: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            ArtworkThumb(model = previewModel, size = 72.dp)
+            if (showClear) {
+                IconButton(
+                    onClick = onClear,
+                    // Round semi-transparent backing keeps the ✕ visible on any cover
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(24.dp)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), CircleShape),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Remove cover",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CoverSourceButton(R.drawable.ic_folder_open, "From phone", onFromPhone)
+            CoverSourceButton(R.drawable.ic_search, "MusicBrainz", onMusicBrainz)
+        }
+    }
+}
+
+// Outlined button with a small icon before its text
+@Composable
+private fun CoverSourceButton(@DrawableRes icon: Int, text: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        // Standard gap between a button's icon and its text
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+        Text(text)
+    }
+}
+
+// clickable on the whole Row: tapping the text toggles the checkbox too
+@Composable
+private fun ApplyToAlbumRow(checked: Boolean, albumSize: Int, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text = "Apply to whole album ($albumSize tracks)",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+// One tag field. label - floating name of the field; placeholder - shown only while the field is empty,
+// and an empty field means "use the file tag", so it shows exactly that tag
+@Composable
+private fun TagInput(label: String, value: String, onValueChange: (String) -> Unit, fileTag: String?) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        label = { Text(label) },
+        placeholder = { Text(fileTag ?: "") },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
