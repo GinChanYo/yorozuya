@@ -50,15 +50,14 @@ fun PillSnackbarHost(state: SnackbarHostState) {
 
 // Mini player stacked above the navigation bar. Scaffold measures the whole bottomBar, so its innerPadding
 // grows by the bar's height automatically and screens need no manual bottom padding.
-// Two separate callbacks on purpose: a tab tap also closes Settings in AppScaffold, a tap on the mini player
-// only switches the tab
+// A tap on the mini player is the same as tapping the "Now" tab - one callback, so the two can't drift apart
+// (they once did: the mini player switched the tab but left Settings open on top of it)
 @Composable
 fun AppBottomBar(
     currentTab: Tab,
     currentTrack: Track?,
     player: PlayerState,
     onTabClick: (Tab) -> Unit,
-    onMiniPlayerClick: () -> Unit,
 ) {
     Column {
         // Hidden on the "Now" tab: that screen already shows the same controls
@@ -69,7 +68,7 @@ fun AppBottomBar(
                 onPreviousClick = { player.previous() },
                 onNextClick = { player.next() },
                 onPlayPauseClick = { player.togglePlayPause() },
-                onClick = onMiniPlayerClick,
+                onClick = { onTabClick(Tab.NOW_PLAYING) },
                 player = player
             )
         }

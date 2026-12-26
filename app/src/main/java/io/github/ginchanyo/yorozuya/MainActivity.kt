@@ -487,11 +487,12 @@ fun AppScaffold(themeSettings: ThemeSettings) {
                     currentTab = currentTab,
                     currentTrack = currentTrack,
                     player = player,
+                    // Leaves Settings too: Settings is drawn instead of the tab content, so without this
+                    // the new tab would stay hidden behind it
                     onTabClick = { tab ->
                         currentTab = tab
                         showSettings = false
                     },
-                    onMiniPlayerClick = { currentTab = Tab.NOW_PLAYING },
                 )
             }
         }
