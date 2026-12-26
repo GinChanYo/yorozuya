@@ -1,6 +1,8 @@
 package io.github.ginchanyo.yorozuya
 
 import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +24,12 @@ interface CustomArtworkDao {
     // How many tracks still use this file; 0 -> the file can be deleted
     @Query("SELECT COUNT(*) FROM custom_artwork WHERE filename = :fileName")
     suspend fun countByFile(fileName: String): Int
+
+    @Query("SELECT * FROM custom_artwork")
+    suspend fun getAll(): List<CustomArtworkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(row: CustomArtworkEntity): Long
 
     // ✕ + "whole album": one query for all tracks; Room expands the list into IN (1, 2, 3)
     @Query("DELETE FROM custom_artwork WHERE trackId IN (:ids)")

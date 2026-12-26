@@ -690,26 +690,39 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
         scope.launch {
             try {
-                // Reading a file is blocking disk work - move it off the main (UI) thread
-                val text = withContext(Dispatchers.IO) {
+                val artworkDir = ArtworkStorage.dir(context)
+                // Reading the file and unpacking the covers is blocking disk work - off the main (UI) thread.
+                // A bare .json from an older version is still accepted; readBackupArchive tells the formats apart
+                val content = withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: error("Can't open file")
-                    stream.bufferedReader().use { it.readText() }
+                    stream.use { readBackupArchive(it, artworkDir) }
                 }
 
-                val backup = backupJson.decodeFromString<BackupFile>(text)
                 // rawTracks - file tags, not corrected ones: refs are matched by the tags that are the same on every device
                 val result = restoreBackup(
-                    backup,
+                    content.backup,
                     favoriteDao,
                     playlistDao,
                     userLyricsDao,
                     lyricsOffsetDao,
                     trackOverrideDao,
+                    customArtworkDao,
+                    artworkDir,
                     rawTracks
                 )
 
-                showMessage("Restored ${result.playlists} playlists, ${result.matched} tracks, ${result.missing} not found")
+                // Images unpacked for tracks this device doesn't have, or for tracks that already had a cover,
+                // are referenced by no row - deleteIfUnused removes exactly those and keeps the rest
+                for (name in content.extracted) {
+                    ArtworkStorage.deleteIfUnused(context, customArtworkDao, name)
+                }
+
+                val covers = if (result.covers > 0) ", ${result.covers} covers" else ""
+                showMessage(
+                    "Restored ${result.playlists} playlists, ${result.matched} tracks, " +
+                        "${result.missing} not found" + covers
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -720,20 +733,20 @@ fun AppScaffold(themeSettings: ThemeSettings) {
     // CreateDocument - system "Save as" dialog; no storage permission needed, the user picks the place.
     // The lambda gets the chosen file's Uri, or null if the dialog was canceled
     val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
+        contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
                 // rawTracksById - refs carry the file tags, not corrected ones (see buildBackup)
                 val backupFile = buildBackup(
-                    favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, trackOverrideDao, rawTracksById
+                    favoriteDao, playlistDao, userLyricsDao, lyricsOffsetDao, trackOverrideDao, customArtworkDao,
+                    ArtworkStorage.dir(context), rawTracksById
                 )
-                val text = backupJson.encodeToString(backupFile)
-                // Writing a file is blocking disk work - move it off the main (UI) thread
+                // Writing the archive is blocking disk work - move it off the main (UI) thread
                 withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Can't open file")
-                    stream.use { it.write(text.toByteArray()) }
+                    stream.use { writeBackupArchive(it, backupFile, ArtworkStorage.dir(context)) }
                 }
                 showMessage("Backup saved")
             } catch (e: CancellationException) {
@@ -877,8 +890,9 @@ fun AppScaffold(themeSettings: ThemeSettings) {
             // Instead of the tab, settings screen can be shown
             else if (showSettings) SettingsScreen(
                 onBack = { showSettings = false },
-                onImport = { importLauncher.launch(arrayOf("application/json")) },
-                onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.json") },
+                // Both types offered: the current format is a zip, older backups are plain .json
+                onImport = { importLauncher.launch(arrayOf("application/zip", "application/json")) },
+                onExport = { exportLauncher.launch("yorozuya-${LocalDate.now()}.zip") },
                 themeSettings = themeSettings,
                 stats = libraryStats,
                 lyricsFolderName = lyricsFolderName,

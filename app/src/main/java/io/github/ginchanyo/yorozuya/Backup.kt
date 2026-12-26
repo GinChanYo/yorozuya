@@ -2,6 +2,7 @@ package io.github.ginchanyo.yorozuya
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.File
 
 // Version of the file format, not of the app. Bumped only on an incompatible change,
 // so a future import can tell "old file - read it the old way". New fields with defaults don't need it:
@@ -16,7 +17,8 @@ data class BackupFile(
     val playlists: List<BackupPlaylist> = emptyList(),
     val lyrics: List<BackupLyrics> = emptyList(),
     val offsets: List<BackupOffset> = emptyList(),
-    val overrides: List<BackupOverride> = emptyList()
+    val overrides: List<BackupOverride> = emptyList(),
+    val artwork: List<BackupArtwork> = emptyList()
 )
 
 // How a track is identified across devices: MediaStore id is useless on another phone,
@@ -64,6 +66,14 @@ data class BackupOverride(
     val genre: String? = null
 )
 
+// Custom cover of a track. file = name of the image inside the archive's artwork/ folder,
+// the same name as in custom_artwork.filename (a random UUID, so album tracks can share one file)
+@Serializable
+data class BackupArtwork(
+    val track: BackupTrackRef,
+    val file: String
+)
+
 // Extension function: called like a method of Track - track.toRef().
 // Expression body (= ...) instead of { return ... } - for a function that is a single expression
 fun Track.toRef() = BackupTrackRef(
@@ -85,6 +95,8 @@ suspend fun buildBackup(
     lyricsDao: UserLyricsDao,
     offsetDao: LyricsOffsetDao,
     overrideDao: TrackOverrideDao,
+    artworkDao: CustomArtworkDao,
+    artworkDir: File,
     tracksById: Map<Long, Track>
 ): BackupFile {
     // getAll() is already sorted by position, so list order = favorites order; positions themselves aren't saved
@@ -115,7 +127,21 @@ suspend fun buildBackup(
             )
         }
     }
-    return BackupFile(favorites = favorites, playlists = playlists, lyrics = lyrics, offsets = offsets, overrides = overrides)
+    // Rows whose image is gone from filesDir are dropped: there would be nothing to put into the archive.
+    // entity.fileName is the image, Track.fileName the audio file - two different names, so entity is spelled out
+    val artwork = artworkDao.getAll().mapNotNull { entity ->
+        tracksById[entity.trackId]
+            ?.takeIf { File(artworkDir, entity.fileName).isFile }
+            ?.let { BackupArtwork(track = it.toRef(), file = entity.fileName) }
+    }
+    return BackupFile(
+        favorites = favorites,
+        playlists = playlists,
+        lyrics = lyrics,
+        offsets = offsets,
+        overrides = overrides,
+        artwork = artwork
+    )
 }
 
 val backupJson = Json {
@@ -146,14 +172,16 @@ class TrackMatcher(library: List<Track>) {
         "${title.lowercase()}|${artist?.lowercase() ?: ""}|${durationMs / 1000}"
 }
 
-// matched / missing - counted over all entries (favorites, every playlist, lyrics, offsets), shown to the user after import
-data class RestoreResult(val matched: Int, val missing: Int, val playlists: Int)
+// matched / missing - counted over all entries (favorites, every playlist, lyrics, offsets, covers),
+// shown to the user after import. covers - how many custom covers were really linked:
+// a track that already had one keeps it, so it is not counted
+data class RestoreResult(val matched: Int, val missing: Int, val playlists: Int, val covers: Int)
 
 // Merge, not replace: nothing existing is deleted. Favorites already present are skipped by IGNORE.
 // A playlist with the same name is extended instead of duplicated, so importing twice changes nothing,
 // and a re-import repairs links broken by a renamed file (the track with its new id is appended).
-// Lyrics, offsets and tag overrides already set on this device win over the file, so an old backup
-// can't undo fresh edits
+// Lyrics, offsets, tag overrides and custom covers already set on this device win over the file,
+// so an old backup can't undo fresh edits
 suspend fun restoreBackup(
     backup: BackupFile,
     favoriteDao: FavoriteDao,
@@ -161,6 +189,8 @@ suspend fun restoreBackup(
     lyricsDao: UserLyricsDao,
     offsetDao: LyricsOffsetDao,
     overrideDao: TrackOverrideDao,
+    artworkDao: CustomArtworkDao,
+    artworkDir: File,
     library: List<Track>
 ): RestoreResult {
     val matcher = TrackMatcher(library)
@@ -249,6 +279,30 @@ suspend fun restoreBackup(
         // Lists, Now and the notification pick up the new row through the overrides Flow
         if (inserted != -1L) LyricsCache.remove(track.id)
     }
+    // Custom covers: readBackupArchive has already unpacked the images into the artwork folder,
+    // here they are only linked to tracks. insertIfAbsent, not setAll (@Upsert): a cover picked
+    // on this device wins, the same rule as for lyrics, offsets and tag corrections
+    var covers = 0
+    for (entry in backup.artwork) {
+        val track = matcher.find(entry.track)
+        if (track == null) {
+            missing++
+            continue
+        }
+        matched++
+        // A hand-edited archive can name an image that isn't inside it. A row pointing at a missing file
+        // would show "no cover" forever and leave a dead entry in the database, so it is never written
+        if (!File(artworkDir, entry.file).isFile) continue
+        val inserted = artworkDao.insertIfAbsent(CustomArtworkEntity(trackId = track.id, fileName = entry.file))
+        // No cache to invalidate: allTracks observes custom_artwork, and Coil is keyed by the model,
+        // which changes from TrackArtwork(uri) to the file itself
+        if (inserted != -1L) covers++
+    }
 
-    return RestoreResult(matched = matched, missing = missing, playlists = backup.playlists.size)
+    return RestoreResult(
+        matched = matched,
+        missing = missing,
+        playlists = backup.playlists.size,
+        covers = covers
+    )
 }
