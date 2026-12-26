@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.annotation.OptIn
+import androidx.core.content.edit
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -130,15 +131,16 @@ class PlaybackService : MediaSessionService() {
         val ids = readItems(player).joinToString(",") { it.mediaId }
         val originalIds = originalOrder.joinToString(",") { it.mediaId }
 
-        // edit() opens a batch of changes; apply() writes them to disk asynchronously (commit() would block)
-        prefs.edit()
-            .putString(KEY_QUEUE, ids)
-            .putInt(KEY_INDEX, player.currentMediaItemIndex)
-            .putLong(KEY_POSITION, player.currentPosition)
-            .putBoolean(KEY_SHUFFLE, player.shuffleModeEnabled)
-            .putString(KEY_ORIGINAL, originalIds)
-            .putInt(KEY_REPEAT, player.repeatMode)
-            .apply()
+        // edit { } - core-ktx: opens a batch of changes, runs the block, then writes them to disk
+        // asynchronously with apply() (edit(commit = true) { } would block)
+        prefs.edit {
+            putString(KEY_QUEUE, ids)
+            putInt(KEY_INDEX, player.currentMediaItemIndex)
+            putLong(KEY_POSITION, player.currentPosition)
+            putBoolean(KEY_SHUFFLE, player.shuffleModeEnabled)
+            putString(KEY_ORIGINAL, originalIds)
+            putInt(KEY_REPEAT, player.repeatMode)
+        }
     }
 
     // Rebuilds the saved queue and puts player at saved track/position, paused (prepare without play)
@@ -375,10 +377,10 @@ class PlaybackService : MediaSessionService() {
                     }
                     originalOrder = originalOrder.filterNot { it.mediaId == mediaId }
                     if (session.player.mediaItemCount == 0) {
-                        prefs.edit()
-                            .remove(KEY_QUEUE)
-                            .remove(KEY_ORIGINAL)
-                            .apply()
+                        prefs.edit {
+                            remove(KEY_QUEUE)
+                            remove(KEY_ORIGINAL)
+                        }
                     } else {
                         saveState()
                     }

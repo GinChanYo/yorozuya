@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 // "Keep N" counts every Yorozuya backup in the folder, manual exports included (user's choice
 // 2026-12-26): the folder holds the limit, not only its automatic part. A manual export saved
 // somewhere else is never seen - rotation only ever lists the backup folder
-const val BACKUP_PREFIX = "yorozuya-"
+private const val BACKUP_PREFIX = "yorozuya-"
 const val AUTO_BACKUP_PREFIX = "yorozuya-auto-"
 const val BACKUP_EXTENSION = ".zip"
 

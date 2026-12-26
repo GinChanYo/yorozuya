@@ -20,9 +20,6 @@ interface FavoriteDao {
     @Query("DELETE FROM favorites WHERE trackId = :trackId")
     suspend fun remove(trackId: Long)
 
-    @Query("SELECT trackId FROM favorites ORDER BY addedAt Desc")
-    fun observeIdsNewestFirst(): Flow<List<Long>>
-
     // Same trick as PlaylistDao.topPosition: new favorite goes above the current top one
     @Query("SELECT COALESCE(MIN(position), 1) - 1 FROM favorites")
     suspend fun topPosition(): Int

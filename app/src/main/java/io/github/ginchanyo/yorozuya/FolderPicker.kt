@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 // Without subfolders: only folders that directly contain tracks, biggest first.
 // With subfolders: also every parent folder (e.g. "Music/" that has only subfolders), counting all tracks below it,
 // sorted alphabetically so parents appear right above their children.
-fun buildFolderList(tracks: List<Track>, includeSubfolders: Boolean): List<Pair<String, Int>> {
+private fun buildFolderList(tracks: List<Track>, includeSubfolders: Boolean): List<Pair<String, Int>> {
     if (!includeSubfolders) {
         return tracks.groupBy { it.relativePath }
             // (path, list) - destructuring: unpacks Map.Entry into two variables, like tuple deconstruction in C#

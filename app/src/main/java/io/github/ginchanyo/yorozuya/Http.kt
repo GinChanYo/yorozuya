@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 // in the whole module (private at top level = this file only).
 
 // LRCLIB and MusicBrainz ask clients to identify themselves: app name, version and a contact (the repo)
-val USER_AGENT = "Yorozuya/${BuildConfig.VERSION_NAME} ($REPO_URL)"
+private val USER_AGENT = "Yorozuya/${BuildConfig.VERSION_NAME} ($REPO_URL)"
 
 // Created once on first access; OkHttpClient holds a connection pool, so one instance is shared app-wide.
 // Cover Art Archive serves one thumbnail over three hosts (coverartarchive.org redirects to archive.org,

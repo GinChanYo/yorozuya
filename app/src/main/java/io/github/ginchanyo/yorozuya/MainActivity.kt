@@ -1154,7 +1154,7 @@ fun AppScaffold(themeSettings: ThemeSettings) {
 
 // Temporary screen for tabs that aren't implemented yet
 @Composable
-fun Placeholder(name: String) {
+private fun Placeholder(name: String) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center

@@ -379,7 +379,7 @@ fun NowPlayingScreen(
 // Scrollable lyrics text with highlight and synced lines; tap on the synced line moves playback to that position;
 // plain text as a backup if no synced was found; the caller decides size and padding via modifier
 @Composable
-fun LyricsView(
+private fun LyricsView(
     lyrics: LyricsResult,
     positionMs: () -> Long,
     offsetMs: Long,

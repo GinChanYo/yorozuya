@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 
 // Folder filter of the library: which folders are selected and whether their subfolders count too.
 // Same idea as PlayerState: one object that holds the state and the only methods allowed to change it.
@@ -54,10 +55,10 @@ class LibraryFilter(private val prefs: SharedPreferences) {
 
     // Same keys as before the move into this class, so the filter saved by older versions still loads
     private fun save() {
-        prefs.edit()
-            .putStringSet("paths", selectedPaths)
-            .putBoolean("subfolders", includeSubfolders)
-            .apply()
+        prefs.edit {
+            putStringSet("paths", selectedPaths)
+            putBoolean("subfolders", includeSubfolders)
+        }
     }
 }
 

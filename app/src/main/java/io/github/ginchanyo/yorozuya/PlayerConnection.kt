@@ -1,6 +1,5 @@
 package io.github.ginchanyo.yorozuya
 
-// ".*" - wildcard import: everything from the package (remember, mutableStateOf, DisposableEffect, getValue/setValue...)
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
@@ -10,10 +9,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -42,11 +44,12 @@ class PlayerState(private val prefs: SharedPreferences) {
     var currentTrackId: Long? by mutableStateOf(null)
     var isPlaying by mutableStateOf(false)
     var shuffleEnabled by mutableStateOf(false)
-    var repeatMode by mutableStateOf(Player.REPEAT_MODE_OFF)
+    // mutableIntStateOf / mutableLongStateOf - the same state, but the number isn't boxed into an object on every write
+    var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
 
     // Playback position and track length in milliseconds, polled from the controller (see LaunchedEffect in rememberPlayerState below)
-    var position by mutableStateOf(0L)
-    var duration by mutableStateOf(0L)
+    var position by mutableLongStateOf(0L)
+    var duration by mutableLongStateOf(0L)
 
     var fastPolling by mutableStateOf(false)
 
@@ -88,9 +91,7 @@ class PlayerState(private val prefs: SharedPreferences) {
         mc.prepare()
         mc.play()
         activeSource = source
-        prefs.edit()
-            .putString(KEY_ACTIVE_SOURCE, source.toPrefString())
-            .apply()
+        prefs.edit { putString(KEY_ACTIVE_SOURCE, source.toPrefString()) }
     }
 
     fun togglePlayPause() {
@@ -166,7 +167,7 @@ class PlayerState(private val prefs: SharedPreferences) {
     fun forgetSource(source: QueueSource) {
         if (source == activeSource) {
             activeSource = null
-            prefs.edit().remove(KEY_ACTIVE_SOURCE).apply()
+            prefs.edit { remove(KEY_ACTIVE_SOURCE) }
         }
     }
 
@@ -291,5 +292,5 @@ fun repeatModeName(mode: Int): String = when (mode) {
 }
 
 // "0 until n" - range 0..n-1; mapNotNull turns each index into the mediaId stored in playQueue. Elements with non-numeric mediaId are skipped
-fun readQueueIds(p: Player): List<Long> =
+private fun readQueueIds(p: Player): List<Long> =
     (0 until p.mediaItemCount).mapNotNull { p.getMediaItemAt(it).mediaId.toLongOrNull() }

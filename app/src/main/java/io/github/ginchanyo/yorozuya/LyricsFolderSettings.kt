@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 import androidx.core.net.toUri
 
 // Folder for exported .lrc files, picked once with OpenDocumentTree. Same pattern as ThemeSettings:
@@ -24,10 +25,8 @@ class LyricsFolderSettings(private val prefs: SharedPreferences) {
 
     fun update(value: Uri?) {
         uri = value
-        if (value == null) {
-            prefs.edit().remove("uri").apply()
-        } else {
-            prefs.edit().putString("uri", value.toString()).apply()
+        prefs.edit {
+            if (value == null) remove("uri") else putString("uri", value.toString())
         }
     }
 }

@@ -32,10 +32,11 @@ fun TrackList(
     // State is created in AppScaffold and passed down, so it survives tab switches
     listState: LazyListState,
     onTrackClick: (Track) -> Unit,
+    // Compose convention: modifier is the first optional parameter, right after the required ones
+    modifier: Modifier = Modifier,
     onTrackLongClick: ((Track) -> Unit)? = null,
     // Empty space after the last item, so it can be scrolled out from under an overlay (e.g. NowPlayingBar)
-    bottomPadding: Dp = 0.dp,
-    modifier: Modifier = Modifier
+    bottomPadding: Dp = 0.dp
 ) {
     LazyColumn(
         state = listState,

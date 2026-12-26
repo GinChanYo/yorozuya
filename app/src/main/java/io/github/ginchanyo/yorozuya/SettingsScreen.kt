@@ -127,7 +127,7 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
 // so writing to it recomposes this section by itself.
 // ListItem - Material row with slots (headline, supporting text, leading icon); gives its own padding/height
 @Composable
-fun BackupSettings(
+private fun BackupSettings(
     onImport: () -> Unit,
     onExport: () -> Unit,
     autoBackup: AutoBackupSettings,
@@ -217,7 +217,7 @@ public const val REPO_URL = "https://github.com/GinChanYo/yorozuya"
 
 // Content of the "About" section: app version and a link to the repository
 @Composable
-fun AboutSettings() {
+private fun AboutSettings() {
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -257,7 +257,7 @@ fun AboutSettings() {
 // Content of the "Library" section: one row per number, label on the left, value on the right (trailingContent).
 // The folder filter row is a plain "if": when the filter hides nothing, the row isn't composed at all
 @Composable
-fun LibrarySettings(stats: LibraryStats) {
+private fun LibrarySettings(stats: LibraryStats) {
     ListItem(
         headlineContent = { Text("Tracks") },
         trailingContent = { Text("${stats.tracks}") }
@@ -295,7 +295,7 @@ fun LibrarySettings(stats: LibraryStats) {
 // Tap the row - pick a folder (system picker, launched in AppScaffold); the clear button appears only when one is set.
 // IconButton consumes its own tap, so clearing doesn't also trigger the row's clickable
 @Composable
-fun LyricsSettings(
+private fun LyricsSettings(
     lyricsFolderName: String?,
     onPickFolder: () -> Unit,
     onClearFolder: () -> Unit,

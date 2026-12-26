@@ -8,14 +8,14 @@ import io.github.ginchanyo.yorozuya.R
 
 // Main typeface. space_grotesk.ttf is a variable font (wght 300–700), so one file
 // provides every weight: each Font entry tells Compose which weight to request from it.
-val SpaceGroteskFamily = FontFamily(
+private val SpaceGroteskFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
     Font(R.font.space_grotesk, FontWeight.Medium),
     Font(R.font.space_grotesk, FontWeight.Bold),
 )
 
 // Accent typeface for large headings only (static, single weight).
-val BogleFamily = FontFamily(Font(R.font.bogle_regular, FontWeight.Normal))
+private val BogleFamily = FontFamily(Font(R.font.bogle_regular, FontWeight.Normal))
 
 // Monospace for timestamps: equal-width digits keep the text from jittering as it changes.
 val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrainsmono_regular, FontWeight.Normal))

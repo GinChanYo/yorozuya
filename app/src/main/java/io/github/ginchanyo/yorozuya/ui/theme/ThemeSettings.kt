@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 
 // Theme choice that survives restarts: same pattern as LibraryFilter. Values are Compose state (so the theme
 // redraws on change) with a private setter, and every update writes to SharedPreferences right away.
@@ -46,14 +47,15 @@ class ThemeSettings(private val prefs: SharedPreferences) {
     fun toggleAmoled() { amoled = !amoled; save() }
     fun updateNowBackground(value: NowBackground) { nowBackground = value; save() }
 
-    // All four values are written together; apply() saves in the background (commit() would block)
+    // All four values are written together. edit { } - core-ktx: opens a batch, runs the block, then saves
+    // with apply() in the background (edit(commit = true) { } would block until written)
     private fun save() {
-        prefs.edit()
-            .putString("theme", theme.name)
-            .putString("mode", mode.name)
-            .putBoolean("amoled", amoled)
-            .putString("nowBackground", nowBackground.name)
-            .apply()
+        prefs.edit {
+            putString("theme", theme.name)
+            putString("mode", mode.name)
+            putBoolean("amoled", amoled)
+            putString("nowBackground", nowBackground.name)
+        }
     }
 }
 
