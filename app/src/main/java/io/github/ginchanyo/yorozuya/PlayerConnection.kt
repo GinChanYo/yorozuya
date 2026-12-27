@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
-import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -175,8 +174,9 @@ class PlayerState(private val prefs: SharedPreferences) {
     fun setPauseAtEnd(enabled: Boolean) {
         controller?.sendCustomCommand(
             SessionCommand(PlaybackService.CMD_PAUSE_AT_END, Bundle.EMPTY),
-            // bundleOf builds a Bundle from pairs; "a" to b creates a Pair
-            bundleOf(PlaybackService.ARG_ENABLED to enabled)
+            // apply { } - runs the block with the new Bundle as "this" and returns it (like an object initializer in C#);
+            // typed putBoolean instead of the deprecated bundleOf("key" to value), which accepts Any?
+            Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
         )
     }
 
@@ -186,7 +186,7 @@ class PlayerState(private val prefs: SharedPreferences) {
     fun forgetTrack(trackId: Long) {
         controller?.sendCustomCommand(
             SessionCommand(PlaybackService.CMD_FORGET_TRACK, Bundle.EMPTY),
-            bundleOf(PlaybackService.ARG_TRACK_ID to trackId)
+            Bundle().apply { putLong(PlaybackService.ARG_TRACK_ID, trackId) }
         )
     }
 

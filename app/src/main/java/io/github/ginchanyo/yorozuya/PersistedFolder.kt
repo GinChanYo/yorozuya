@@ -28,9 +28,13 @@ fun rememberPersistedFolder(current: Uri?, onChange: (Uri?) -> Unit): PersistedF
     val context = LocalContext.current
 
     // Releasing a grant we no longer hold (folder deleted, access revoked) throws SecurityException;
-    // nothing to release then, so the error is ignored
+    // nothing to release then, so the error is ignored. Only SecurityException: anything else is a real bug.
+    // "_" - the exception object isn't used; try is an expression, here it yields Unit like the lambda
     val release: (Uri) -> Unit = { folder ->
-        runCatching { context.contentResolver.releasePersistableUriPermission(folder, FOLDER_FLAGS) }
+        try {
+            context.contentResolver.releasePersistableUriPermission(folder, FOLDER_FLAGS)
+        } catch (_: SecurityException) {
+        }
     }
 
     // OpenDocumentTree - system folder picker; returns a tree Uri, or null if cancelled.
