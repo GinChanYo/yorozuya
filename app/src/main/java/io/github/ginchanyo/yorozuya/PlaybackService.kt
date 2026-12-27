@@ -282,6 +282,9 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(CacheBitmapLoader(bitmapLoader))
             .build()
 
+        // No notification for a stopped (IDLE) player: Close only stops, the queue stays.
+        // A paused player is READY, so it keeps its notification
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
         // SharedPreferences - small key-value storage in a private XML file; MODE_PRIVATE - only our app can read it
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         // This call must be before listener, otherwise the listener would receive the restored shuffle-on event, reshuffle the restored queue and overwrite originalOrder
@@ -337,18 +340,22 @@ class PlaybackService : MediaSessionService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            // Default commands + our custom commands; without adding them, session would reject the calls
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                .buildUpon()
-                .add(stopCommand)
-                .add(pauseAtEndCommand)
-                .add(forgetTrackCommand)
-                .build()
-            // The empty builder + DEFAULT_PLAYER_COMMANDS is exactly what the deprecated
-            // AcceptedResultBuilder(session) gave. Its suggested replacement, AcceptedResultBuilder(session, controller),
-            // would hand untrusted controllers (third-party remote/watch apps - not our UI, not the system)
-            // read-only player commands only: they could see the track but not pause or skip. Cleanup must
-            // not change behaviour, so that stays a separate decision
+            // Our custom commands (Close, pause-at-end, forget track) only for trusted controllers:
+            // our own app (UI + notification), the system UI, notification listeners. Other apps get
+            // the default session commands; without adding ours, the session rejects those calls
+            val commands = if (controller.isTrusted) {
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .add(stopCommand)
+                    .add(pauseAtEndCommand)
+                    .add(forgetTrackCommand)
+                    .build()
+            } else {
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+            }
+            // Player commands (play/pause/skip/seek) for every controller: pausing from a watch or a remote
+            // app is expected. Not AcceptedResultBuilder(session, controller): it would give untrusted
+            // controllers read-only player commands, so they could see the track but not pause or skip
             return MediaSession.ConnectionResult.AcceptedResultBuilder()
                 .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
                 .setAvailableSessionCommands(commands)
@@ -364,9 +371,9 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 stopCommand.customAction -> {
-                    // Stop playback, empty the queue (notification disappears), then shut down the service
+                    // Stop playback (IDLE hides the notification, the queue stays for the app), then ask the
+                    // service to shut down - it only goes once no controller is bound (the app's UI keeps it alive)
                     session.player.stop()
-                    session.player.clearMediaItems()
                     stopSelf()
                     // Result must be a ListenableFuture; Futures.immediateFuture wraps an already-ready value
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
