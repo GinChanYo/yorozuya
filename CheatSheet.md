@@ -114,7 +114,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `Triple(a, b, c)`, `val (a, b, c) = t` | `Pair` with a third slot, destructured the same way (three flows in one `combine`). |
 | `flow.collect { (a, b) -> }` | Destructuring in a lambda parameter: a `Pair` unpacked into two names (C# tuple deconstruction). |
 | `val (x, y) = withContext(IO) { a to b }` | Return two values from a block as a `Pair` and destructure them right away. |
-| `runCatching { f() }` | Runs `f`, catches any exception into a `Result` (here: ignored — "try, don't care if it fails"). |
+| `runCatching { f() }` | Runs `f`, catches **any** exception into a `Result`. Kotlin 2.5 warns when the `Result` is ignored; to swallow one expected error use `try { f() } catch (_: SecurityException) { }` — narrower, and `try` is an expression (here `Unit`). |
 | Local function `fun f() { }` inside a function | Visible only there, sees the outer locals like a closure; can be `suspend`. |
 | `(path, list) ->` | Destructuring in lambda params (tuple deconstruction). |
 | `val (a, b, c) = match.destructured` | Destructuring into locals (Python tuple unpacking): `val (min, sec, frac, text) = match.destructured`. |
@@ -550,7 +550,7 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `CommandButton.Builder(ICON_STOP).setDisplayName().setSessionCommand()` | Extra notification button. |
 | `SessionResult(RESULT_SUCCESS)` | Result of a custom command. |
 | `exoPlayer.pauseAtEndOfMediaItems = true` | ExoPlayer-only: pause at the end of the current item instead of moving on; a later `play()` moves to the next item (seek first to replay). Not on `Player`/`MediaController` → set via a custom command. |
-| `controller.sendCustomCommand(SessionCommand(name, Bundle.EMPTY), bundleOf("enabled" to true))` | Send our own command with arguments; the service reads `args.getBoolean(...)` in `onCustomCommand`. The command must be added in `onConnect`, or the session rejects it. `bundleOf` from `androidx.core.os`; `"a" to b` = `Pair`. |
+| `controller.sendCustomCommand(SessionCommand(name, Bundle.EMPTY), Bundle().apply { putBoolean("enabled", true) })` | Send our own command with arguments; the service reads `args.getBoolean(...)` in `onCustomCommand`. The command must be added in `onConnect`, or the session rejects it. `bundleOf("a" to b)` is deprecated since core-ktx 1.20 (takes `Any?`, no type check) → typed `putX` inside `apply { }`. |
 | `SessionToken(ctx, ComponentName)` | Address of the session for a controller. |
 | `MediaController.Builder(ctx, token).buildAsync()` | Connect UI to the service → `ListenableFuture`. |
 | `MediaController.releaseFuture(future)` | Disconnect. |
@@ -561,7 +561,11 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `MediaMetadata.populate(other)` | How `ExoPlayer` lays the item's metadata over the file's: any item `artworkUri` replaces the file's `artworkData` too. So with an `artworkUri` always set, embedded art never arrives as bytes. |
 | `loadBitmapFromMetadata(md)` returning `null` | "Nothing to load": `CacheBitmapLoader` passes it on, the notification gets no large icon (our hidden covers). |
 | `DataSourceBitmapLoader.Builder(context).build()` | Replaces the deprecated `DataSourceBitmapLoader(context)`; no setters = the same loader. |
-| `ConnectionResult.AcceptedResultBuilder()` + `setAvailablePlayerCommands(DEFAULT_PLAYER_COMMANDS)` | What the deprecated `AcceptedResultBuilder(session)` gave. The suggested `(session, controller)` gives untrusted controllers (`controller.isTrusted == false`: third-party apps) read-only commands — a behaviour change, so not taken in a cleanup. |
+| `ConnectionResult.AcceptedResultBuilder()` + `setAvailablePlayerCommands(DEFAULT_PLAYER_COMMANDS)` | What the deprecated `AcceptedResultBuilder(session)` gave: full player commands for everyone. The suggested `(session, controller)` gives untrusted controllers read-only commands — not wanted (a watch must be able to pause). |
+| `controller.isTrusted` | (`@UnstableApi`) Our own app (UI + notification controller), the system UI, `MEDIA_CONTENT_CONTROL`, enabled notification listeners. We give our custom session commands only to these. |
+| `setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)` | (`MediaSessionService`, `@UnstableApi`) No notification for a stopped (`STATE_IDLE`) player. The default (`…_AFTER_STOP_OR_ERROR`) keeps it after `stop()`. Paused = `STATE_READY`, keeps it anyway. |
+| `stopSelf()` while a controller is bound | Doesn't end a `MediaSessionService`: the app's `MediaController` keeps it alive; it stops once nothing is bound. |
+| Play on a stopped player | The session calls `Util.handlePlayButtonAction`: `prepare()` if `STATE_IDLE`, seek to start if `STATE_ENDED`, then `play()` — no own code needed. |
 
 ### Guava (comes with Media3)
 | Name | Meaning |
@@ -642,7 +646,9 @@ Sections: Kotlin language → Kotlin stdlib → Coroutines → Android platform 
 | `app/build.gradle.kts` | App module build script; `dependencies { implementation(...) }`. |
 | `platform(libs.androidx.compose.bom)` | Compose BOM: supplies one matching set of versions, so Compose libraries are listed without versions. Never remove it. |
 | Gradle sync | Android Studio re-reads build files (elephant icon / "Sync Now"). Needed after every build file change: Gradle in the terminal may build fine while the IDE still shows "Unresolved reference". |
-| `versionName` / `versionCode` | Version string for people ("0.2.0-dev") / integer Android compares to decide if an APK is newer (bump on release). |
+| `versionName` / `versionCode` | Version string for people ("0.5.0-dev") / integer Android compares to decide if an APK is newer (bumped when a `-dev` version starts; the release keeps it). |
+| `distributionSha256Sum` in `gradle-wrapper.properties` | The wrapper checks the downloaded Gradle zip against it; editing only `distributionUrl` → "Verification of Gradle distribution failed". Update with `./gradlew wrapper --gradle-version X --gradle-distribution-sha256-sum <sha from services.gradle.org>`, **twice** (the second run, on the new Gradle, refreshes `gradlew` and `gradle-wrapper.jar`). |
+| Lint `GradleDependency` / `NewerVersionAvailable` | Lint's update hints don't cover every library (Room3, Coil, KSP, the BOM…); check those by hand in the repository's `maven-metadata.xml`. |
 | `buildFeatures { buildConfig = true }` | Generate `BuildConfig` (`VERSION_NAME`, `VERSION_CODE`, `DEBUG`) in the app package at build time; off by default in new AGP. Red in the IDE until Make Project (Ctrl+F9). |
 | `group:artifact:version` | Maven coordinate; group becomes the folder path on the repository (`androidx.room3` → `androidx/room3/`). |
 | `[plugins]` + `alias(libs.plugins.x)` | Gradle plugin from the catalog; `apply false` in the root file, applied in `app`. |

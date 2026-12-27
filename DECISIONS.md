@@ -224,6 +224,12 @@ Rotation recreates the Activity. The "Now" layout (full-width square artwork) do
 
 *Decided 2026-12-06.* With repeat off, when the last track ends the service pauses and seeks to the first item of the queue (the shuffled order if shuffle is on). Every play button — app, notification, headset, Bluetooth — then starts the queue over, with no per-button code: the player simply isn't in `STATE_ENDED` any more. Media3's default (replay the last track) was the alternative. The lyrics editor session is excluded (`pauseAtEndOfMediaItems`): the edited track must stay.
 
+### Who may control the player; Close keeps the queue
+
+*Decided 2026-12-27.* **Player commands** (play, pause, skip, seek) go to every controller that connects: pausing from a watch or a remote app is what people expect. **Our custom commands** (Close, pause-at-end, forget track) go only to trusted controllers — `ControllerInfo.isTrusted`: our own app (the UI and Media3's notification controller), the system UI, apps with `MEDIA_CONTENT_CONTROL` or an enabled notification listener. A third-party app can't remove tracks from the queue. Media3's suggested `AcceptedResultBuilder(session, controller)` was not taken: it gives untrusted controllers read-only player commands, so a watch could see the track but not pause it.
+
+**Close stops, it doesn't empty the queue.** It used to call `clearMediaItems()` only to make the notification go away, but the app's `MediaController` keeps the service bound, so `stopSelf()` doesn't end it — the service lived on with an empty player and the Queue tab stayed empty until another queue was started. Now the service sets `setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)` (Media3's default keeps the notification after `stop()`) and Close only stops: the notification goes, the queue and position stay, and Play prepares the stopped player by itself (`Util.handlePlayButtonAction`). A paused player is `STATE_READY` and keeps its notification.
+
 ### Notification metadata comes from the library
 
 `MediaItem`s carry `MediaMetadata` (title, artist, album) from MediaStore, built by `Track.toMediaItem()`. Set fields override the file's own tags, so untagged files show the same title in the notification as in the app (MediaStore falls back to the file name). A queue restored by the service has only ids, so the service loads the library in the background and replaces the items in one call; ExoPlayer keeps playing because the uri is the same.
@@ -252,7 +258,13 @@ A cleanup changes no behaviour. The exceptions were deliberate and each one writ
 
 ### Version name between releases
 
-`versionName` is `"X.Y.0-dev"` while version X.Y is in progress (now `"0.4.0-dev"`; tags `v0.1.0`, `v0.2.0` (2026-12-06) and `v0.3.0` (2026-12-09) were set at the end of 0.1, 0.2 and 0.3). At a release: `"X.Y.0"`, `versionCode` + 1, tag `vX.Y.0`. About shows `versionName`, so it never claims a release that the code isn't.
+`versionName` ends in `-dev` while work goes on, and the release drops it; About shows `versionName`, so it never claims a release that the code isn't. Tags: `v0.1.0`, `v0.2.0` (2026-12-06), `v0.3.0` (2026-12-09), `v0.4.0` (2026-12-27) — up to 0.4 a release happened only when a version's theme closed.
+
+**From 0.5 on, patch releases too** (*decided 2026-12-27*). One branch, `main` always works. `X.Y.0` is released at the first notable piece of the X.Y theme, then `X.Y.1`, `X.Y.2`, … for each feature, fix or polish batch while the theme is open; when the theme closes, the next release is `X.(Y+1).0`. Between releases `versionName` is the next one with `-dev` (after `0.5.0` → `"0.5.1-dev"`).
+
+**`versionCode` goes up when a `-dev` version starts**, not at the release: the release keeps it (`0.4.0-dev` and `0.4.0` are both 3). Every release thus has its own code, larger than any earlier one, which is what Android needs to install an update over it.
+
+A release: a "Release X.Y.Z" commit (`versionName` without `-dev`, docs), an annotated tag `vX.Y.Z`, push of the commit and the tag; then a "Version … -dev, versionCode N+1" commit.
 
 ### A version is one theme; leftovers move on
 
@@ -300,8 +312,8 @@ Not in any list, came up along the way:
 |---|---|
 | 0.1 ✅ | Player basics |
 | 0.2 ✅ | Library, lists, settings |
-| 0.3 | Synchronized lyrics |
-| 0.4 | Metadata and cover art |
+| 0.3 ✅ | Synchronized lyrics |
+| 0.4 ✅ | Metadata and cover art |
 | 0.5 | Lyrics: language and look |
 | 0.6 | Managing the music |
 | 0.7 | YouTube downloading |
@@ -362,7 +374,7 @@ Not in any list:
 * ✅ Portrait lock + navigation state in `rememberSaveable` (2026-12-06)
 * ✅ Keyboard no longer covers the editor text (`imePadding`) (2026-12-06)
 
-## Version 0.4 — metadata and cover art
+## Version 0.4 — metadata and cover art — done (2026-12-27)
 
 Everything about fetching what a file lacks and remembering it.
 
@@ -378,6 +390,8 @@ Everything about fetching what a file lacks and remembering it.
 
 ### Done beyond the plan
 
+* ✅ Custom session commands only for trusted controllers; Close in the notification keeps the queue (it used to empty it) (see "Who may control the player; Close keeps the queue") (2026-12-27)
+* ✅ Dependency day: Media3 1.11.2, OkHttp 5.5.1, MaterialKolor 6.1.0, Palette 1.1.0, KSP 2.3.16, core-ktx 1.20.0, lifecycle 2.11.1, activity-compose 1.13.1, Kotlin 2.5.0, Gradle 9.9.4; zero compiler warnings kept (2026-12-27)
 * ✅ Hide the cover from the files; "Fetch all" fills a hidden one (see "Hidden file covers: custom > hidden > file") (2026-12-27)
 * ✅ Spring cleaning: `AppScaffold` 1044 → 615 lines, zero compiler warnings, no behaviour change beyond three listed fixes (see "Code layout…") (2026-12-27)
 * ✅ Find cover waits for Search instead of searching on open (see "Find cover never searches by itself") (2026-12-27)

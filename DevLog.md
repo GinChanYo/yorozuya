@@ -1997,3 +1997,35 @@ This resolves most of the "Known issues" from the previous entry (all except the
 - Open from the cleaning: the stricter `AcceptedResultBuilder(session, controller)`; a separate day for the 13 dependency updates lint lists; `AppScaffold` lower than ~600 lines only with state-holder classes, a design step.
 - Writing corrections into the audio file stays in 0.6; `ArtworkStorage.save` still copies a picked photo without downscaling.
 
+
+---
+
+## 2026-12-27 — Trusted controllers, Close keeps the queue, dependency day · Release 0.4.0
+
+### Changed: who may send our custom commands (`PlaybackService.onConnect`)
+- Player commands (play, pause, skip, seek) stay open to every controller — pausing from a watch or a remote app should work.
+- Our custom session commands (Close, pause-at-end, forget track) only for `controller.isTrusted`: our app (UI + Media3's notification controller), the system UI, apps with `MEDIA_CONTENT_CONTROL` or a notification listener. Others get `DEFAULT_SESSION_COMMANDS`.
+- `val commands = if (controller.isTrusted) { … } else { … }` — `if` is an expression, both branches give `SessionCommands`. The first try had `.build()` in the wrong branch, so one branch returned a builder.
+- Not `AcceptedResultBuilder(session, controller)`: it would leave untrusted controllers read-only.
+
+### Fixed: Close in the notification emptied the Queue tab
+- Close did `stop()` + `clearMediaItems()` + `stopSelf()`. The app's `MediaController` keeps the service bound, so `stopSelf()` didn't end it: the service lived on with an empty player, and the queue came back only after starting another one. The saved queue in the prefs was fine — `saveState` skips an empty queue — but only `onCreate` reads it.
+- `clearMediaItems()` was there just to hide the notification (Media3's default keeps it after `stop()`). Now `setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)` in `onCreate` and Close only stops: the notification goes, the queue and position stay, Play prepares the stopped player by itself (`Util.handlePlayButtonAction`, checked in the Media3 sources).
+
+### Changed: dependencies (four batches, one commit each)
+- Patches: Media3 1.11.0 → 1.11.2, OkHttp 5.4.0 → 5.5.1, MaterialKolor 6.0.0 → 6.1.0, Palette 1.0.0 → 1.1.0, KSP 2.3.12 → 2.3.16.
+- Old AndroidX from the project template: core-ktx 1.10.1 → 1.20.0, lifecycle-runtime-ktx 2.6.1 → 2.11.1, activity-compose 1.8.0 → 1.13.1.
+- Kotlin 2.4.21 → 2.5.0 (one `kotlin` line; the Compose and serialization plugins follow it).
+- Gradle 9.6.0 → 9.9.4. Editing only `distributionUrl` fails with "Verification of Gradle distribution failed": the wrapper pins `distributionSha256Sum`. The right way is `./gradlew wrapper --gradle-version … --gradle-distribution-sha256-sum …`, run twice (the second run, already on the new Gradle, refreshes `gradlew` and `gradle-wrapper.jar`).
+- Lint doesn't check every library; Room3, sqlite, Compose BOM, Coil, reorderable, kotlinx-serialization, documentfile and JUnit were checked by hand and are already the latest stable.
+- Three new compiler warnings came with the updates, all fixed: Kotlin 2.5 flags the ignored `runCatching` result in `PersistedFolder` → `try { } catch (_: SecurityException) { }` (catches only what is expected); core-ktx 1.20 deprecates `bundleOf` → `Bundle().apply { putBoolean / putLong }` in `PlayerConnection`.
+- Result: zero compiler warnings, 101/101 tests, lint only the three deliberate warnings.
+
+### Release 0.4.0
+- 0.4 "metadata and cover art" is complete; `versionName = "0.4.0"`, tag `v0.4.0`.
+- New versioning rule from 0.5: patch releases (0.5.1, 0.5.2, …) for features, fixes and polish while a theme is open (see DECISIONS "Version name between releases").
+
+### Known issues / next steps
+- Next: "Version 0.5.0-dev, versionCode 4", then 0.5 "lyrics: language and look".
+- Small leftovers for 0.5.x patches: `ArtworkStorage.save` copies a picked photo without downscaling; rapid offset taps could lose a step; OkHttp `execute()` isn't cancelled with the coroutine; several timestamps on one LRC line unsupported.
+- Dropped: Fetch all spreading a found cover over the album.
